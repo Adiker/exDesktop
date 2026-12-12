@@ -1,0 +1,63 @@
+import hashlib
+import io
+from pathlib import Path
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import exdesktop_fork_release as release
+
+
+class ForkReleaseTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        self.tag = "v7.5.1.3"
+        self.source = "a" * 40
+        self.archive = self.directory / release.paths(self.tag)[0]
+        with tarfile.open(self.archive, "w:gz") as package:
+            for name, payload in (("exDesktop", b"#!/bin/sh\n"),
+                                  ("exDesktop-bin", b"\x7fELF\x02\x01" + b"\0" * 12 + b"\x3e\x00")):
+                entry = tarfile.TarInfo(f"exDesktop/{name}")
+                entry.size = len(payload)
+                entry.mode = 0o755
+                package.addfile(entry, io.BytesIO(payload))
+        self.digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        (self.directory / "SHA256SUMS").write_text(f"{self.digest}  {self.archive.name}\n")
+        (self.directory / "BUILDINFO").write_text(
+            f"repo=Adiker/exDesktop\nsource={self.source}\nlib_ui={release.FIXED_LIB_UI}\ntag={self.tag}\n"
+        )
+
+    def test_artifact_binds_linux_binary_checksum_and_source(self):
+        self.assertEqual(release.inspect_artifact(self.directory, self.tag, self.source),
+                         (self.archive, f"sha256:{self.digest}"))
+
+    def test_mirror_without_build_provenance_is_rejected(self):
+        (self.directory / "BUILDINFO").unlink()
+        with self.assertRaisesRegex(ValueError, "Unexpected build artifact"):
+            release.inspect_artifact(self.directory, self.tag, self.source)
+
+    def test_checksum_mismatch_is_rejected(self):
+        self.archive.write_bytes(self.archive.read_bytes() + b"x")
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            release.inspect_artifact(self.directory, self.tag, self.source)
+
+    def test_build_from_another_commit_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "provenance"):
+            release.inspect_artifact(self.directory, self.tag, "b" * 40)
+
+    def test_invalid_tag_cannot_escape_directory(self):
+        for tag in ("../../foo", "v7.5\nsource=evil", "v7.5..1"):
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                release.paths(tag)
+
+    def test_publisher_does_not_touch_release_if_artifact_is_wrong(self):
+        with patch.object(release, "api") as api, self.assertRaisesRegex(ValueError, "provenance"):
+            release.publish(self.tag, "b" * 40, "c" * 40, self.directory)
+        api.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

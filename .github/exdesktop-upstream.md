@@ -1,47 +1,30 @@
-# Upstream release automation
+# Upstream sync and Linux fork releases
 
-The **Sync and mirror exDesktop releases** workflow on this fork checks
-[metawka/exDesktop Releases](https://github.com/metawka/exDesktop/releases)
-hourly (minute 37, UTC; GitHub may delay scheduled runs). It considers published
-releases and prereleases starting with **v7.5.1.3**, in publication order.
-Earlier releases are not backfilled unless their tag is specified manually.
+GitHub Actions checks hourly at minute 43 UTC. The workflow can also be started
+from Actions with an optional upstream tag (the default is a read-only preview).
+A live run synchronizes published upstream tags through a PR. Conflicts,
+changes to CI automation, and loss of the reviewed `Telegram/lib_ui` pin stop
+the run instead of silently publishing a build without the Wayland fix.
 
-## Enable and try it
+## One-time setup
 
-1. Merge the setup PR into the fork's default branch (`main`).
-2. In [Settings → Actions → General](https://github.com/Adiker/exDesktop/settings/actions),
-   enable **Allow GitHub Actions to create and approve pull requests**.
-   The workflow creates but never approves PRs. Keep the default token
-   permissions read-only: the write job requests its own narrowly scoped
-   access and can only run on this fork's `main`.
-3. If prompted on the Actions tab, enable scheduled workflows for the fork.
-4. Choose **Run workflow** on `main`. Leave **dry_run** checked for a preview
-   with a read-only token. Uncheck it to process the release now.
-   An optional **tag** scopes the run. No Telegram API credentials are required.
+Add your own Telegram application's `TDESKTOP_API_ID` and `TDESKTOP_API_HASH`
+under Settings → Secrets and variables → Actions. Obtain them at
+[my.telegram.org](https://my.telegram.org/apps); do not store them in Git, paste
+them in issues, or use another app's credentials. The read-only build job uses
+them; the publish job does not receive them. The repository setting allowing
+GitHub Actions to create pull requests is required for automated sync.
 
-## What happens
+## What gets published
 
-The workflow checks the exact published tag for conflicts with the fork.
-If needed, it opens a PR for that tag and merges via GitHub using a real merge
-commit (not a squash). GitHub's branch rules still apply. If the code is already
-included, the workflow proceeds without a duplicate PR. Checkout and preview
-do not launch or build the application.
+After merging upstream, an isolated job compiles Linux x64 from the exact fork
+commit and checks the package. Only that run's artifact is eligible to publish.
+Releases carry a SHA-256 manifest and a BUILDINFO file naming the build commit,
+upstream tag and reviewed lib_ui commit. New releases from this workflow are
+Linux only, not Windows/macOS builds.
 
-A conflict stops the run before publishing. The log shows the conflicting
-paths. Resolve by merging the upstream tag into `main` through a PR using a
-**merge commit**, then rerun; this preserves upstream ancestry. Changes to
-workflow files or this automation's scripts also require review before merging
-because workflow changes can affect CI credentials.
-
-The fork's release tag records a commit on fork main that includes upstream.
-The release notes link to the exact upstream source of the mirrored binaries. The
-installer, portable archive, Linux and macOS binaries are **upstream builds,
-not compiled by the fork**. The first publication waits for at least one file.
-Assets added upstream later are mirrored on a subsequent check. Each download
-is checked against the upstream size and SHA-256 from GitHub, and the uploaded
-asset digest is checked again. A draft can resume after an interruption.
-Existing assets, unrelated releases, and diverged tags are not overwritten.
-The release notes link to the original changelog, credits and corresponding
-upstream source.
-
-To pause the automation, disable this workflow from Actions.
+For v7.5.1.3 only, the existing release is updated in place after CI verifies
+the new Linux asset. The old Linux binary is kept under an explicitly named
+rollback asset. Existing Windows and macOS binaries remain the upstream
+mirrors, and the original tag is not moved. Look at BUILDINFO and the release
+notes for the exact fork commit used to build the replacement.
