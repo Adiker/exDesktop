@@ -245,11 +245,15 @@ def ensure_release(release, existing, upstream_latest, dry_run):
         ref = f"refs/tags/{tag}"
         output("git", *GH_GIT, "push", f"--force-with-lease={ref}:", FORK_GIT, f"{tagged_commit}:{ref}")
     if not existing:
-        output("gh", "release", "create", tag, "-R", FORK, "--verify-tag", "--draft",
-               "--latest=false", "--title", f"exDesktop {tag} (upstream mirror)",
-               "--notes", notes(tag, release_id, commit, tagged_commit),
-               f"--prerelease={str(prerelease).lower()}")
-        existing = next(r for r in github_releases(FORK) if r["tag_name"] == tag)
+        # Use the ID in the create response. The repository's release listing
+        # can briefly omit a new draft immediately after a successful create.
+        existing = json.loads(output(
+            "gh", "api", "--method", "POST", f"repos/{FORK}/releases",
+            "-f", f"tag_name={tag}", "-f", f"name=exDesktop {tag} (upstream mirror)",
+            "-f", f"body={notes(tag, release_id, commit, tagged_commit)}",
+            "-F", "draft=true", "-f", "make_latest=false",
+            "-F", f"prerelease={str(prerelease).lower()}",
+        ))
     with tempfile.TemporaryDirectory(prefix="exdesktop-mirror-") as directory:
         for asset in missing:
             name = asset["name"]
@@ -263,7 +267,10 @@ def ensure_release(release, existing, upstream_latest, dry_run):
                 )
             if path.stat().st_size != asset["size"] or sha256(path) != asset["digest"]:
                 raise ValueError(f"{tag}: SHA-256 or size mismatch for {name}")
-            output("gh", "release", "upload", tag, "-R", FORK, str(path))
+            # Do not replace an existing asset, even on an interrupted upload.
+            upload = run("gh", "release", "upload", tag, "-R", FORK, str(path), check=False)
+            if upload.returncode:
+                raise ValueError(f"{tag}: upload of {name} failed; verified draft retained")
             path.unlink()
 
     if missing_assets(upstream_assets, release_assets(FORK, existing)):
@@ -297,5 +304,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, StopIteration, subprocess.CalledProcessError) as error:
+    except (ValueError, subprocess.CalledProcessError) as error:
         raise SystemExit(f"exDesktop synchronization stopped: {error}") from None
