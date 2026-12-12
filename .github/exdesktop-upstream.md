@@ -33,7 +33,8 @@ paths. Resolve by merging the upstream tag into `main` through a PR using a
 workflow files or this automation's scripts also require review before merging
 because workflow changes can affect CI credentials.
 
-The fork's GitHub Release points to the exact upstream source tag: its
+The fork's release tag records a commit on fork main that includes upstream.
+The release notes link to the exact upstream source of the mirrored binaries. The
 installer, portable archive, Linux and macOS binaries are **upstream builds,
 not compiled by the fork**. The first publication waits for at least one file.
 Assets added upstream later are mirrored on a subsequent check. Each download

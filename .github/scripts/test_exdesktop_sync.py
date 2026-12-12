@@ -61,7 +61,10 @@ class PlanningTests(unittest.TestCase):
     def test_refuses_to_touch_manual_release(self):
         rel = release("v7.5.1.3", sync.START)
         with (
-            patch.object(sync, "fetch_tag", return_value=("tag", "commit")),
+            patch.object(sync, "fetch_tag", side_effect=[("tag", "commit"), ("tagged", "integration")]),
+            patch.object(sync, "remote_ref", return_value="tagged"),
+            patch.object(sync, "refresh_base", return_value="base"),
+            patch.object(sync, "is_ancestor", return_value=True),
             patch.object(sync, "ensure_synced", side_effect=AssertionError("must stop before sync")),
             self.assertRaisesRegex(ValueError, "not owned"),
         ):
