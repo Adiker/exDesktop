@@ -33,7 +33,7 @@ jobs:
           python3 -m pip install --user --disable-pip-version-check poetry==2.1.3
           cd Telegram/build/docker/centos_env
           python3 -m poetry install
-          DOCKERFILE=$(DEBUG= LTO= python3 -m poetry run gen_dockerfile)
+          DOCKERFILE=$(DEBUG='' LTO='' python3 -m poetry run gen_dockerfile)
           echo "$DOCKERFILE" > Dockerfile
           rm -rf __pycache__
 
