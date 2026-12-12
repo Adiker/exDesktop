@@ -1,0 +1,63 @@
+name: Sync and mirror exDesktop releases
+
+on:
+  schedule:
+    - cron: '37 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Preview without creating branches, PRs or releases
+        type: boolean
+        default: true
+      tag:
+        description: Optional upstream release tag (blank checks all eligible releases)
+        type: string
+        default: ''
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/exdesktop-upstream.yml'
+      - '.github/scripts/*exdesktop*'
+
+permissions: {}
+
+jobs:
+  preview:
+    if: github.repository == 'Adiker/exDesktop' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.dry_run))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 -m unittest discover -s .github/scripts -p 'test_exdesktop_sync.py' -v
+      - name: Preview the live upstream release plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: python3 .github/scripts/exdesktop_sync.py --dry-run --tag="$RELEASE_TAG"
+
+  sync:
+    if: github.repository == 'Adiker/exDesktop' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run))
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    permissions:
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: exdesktop-upstream-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 -m unittest discover -s .github/scripts -p 'test_exdesktop_sync.py' -v
+      - name: Merge upstream releases and mirror verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: python3 .github/scripts/exdesktop_sync.py --tag="$RELEASE_TAG"
