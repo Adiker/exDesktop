@@ -123,7 +123,7 @@ def ensure_synced(tag, tag_object, commit, dry_run):
     base = refresh_base()
     if is_ancestor(commit, base):
         print(f"{tag}: upstream commit is already in {BASE}", flush=True)
-        return
+        return base
     tree = merge_tree(base, commit)
     print(f"{tag}: clean merge {base[:12]} + {commit[:12]} -> tree {tree}", flush=True)
     if dry_run:
@@ -177,9 +177,11 @@ def ensure_synced(tag, tag_object, commit, dry_run):
     # Use the normal PR merge endpoint (no --admin, no push to main), so GitHub
     # can enforce any required checks/reviews or branch rules.
     output("gh", "pr", "merge", number, "-R", FORK, "--merge", "--match-head-commit", candidate)
-    if not is_ancestor(commit, refresh_base()):
+    merged = refresh_base()
+    if not is_ancestor(commit, merged):
         raise ValueError("GitHub has not merged the upstream commit yet; release not published")
     # Keep the branch: a rerun is idempotent and need not delete remote refs.
+    return merged
 
 
 def sha256(path):
@@ -187,7 +189,7 @@ def sha256(path):
         return "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def notes(tag, release_id, commit):
+def notes(tag, release_id, commit, tagged_commit):
     return (
         f"Mirror of [official exDesktop {tag}](https://github.com/{UPSTREAM}/releases/tag/{tag}). "
         "Binaries are built and signed (where applicable) by upstream, not by this fork. "
@@ -195,7 +197,9 @@ def notes(tag, release_id, commit):
         f"[Exact upstream source and build instructions](https://github.com/{UPSTREAM}/tree/{commit}) "
         f"(`{commit}`). Credits and changelog are on the upstream release. "
         "Each binary is checked against GitHub's upstream SHA-256 before upload.\n\n"
-        f"<!-- exdesktop-upstream:{release_id}:{commit} -->\n"
+        "The fork tag records its integration commit; the link above identifies "
+        "the exact source of the mirrored binaries.\n\n"
+        f"<!-- exdesktop-upstream:{release_id}:{commit}:{tagged_commit} -->\n"
     )
 
 
@@ -205,20 +209,21 @@ def ensure_release(release, existing, upstream_latest, dry_run):
         raise ValueError(f"Unsupported tag {tag!r}")
     tag_object, commit = fetch_tag(UPSTREAM_GIT, tag, "refs/sync/upstream-tag")
     release_id = release["id"]
-    marker = f"<!-- exdesktop-upstream:{release_id}:{commit} -->"
-    if existing and marker not in (existing.get("body") or ""):
-        raise ValueError(f"{tag}: existing release is not owned by this workflow")
     origin_tag = remote_ref(FORK_GIT, f"refs/tags/{tag}")
     if existing and not origin_tag:
         raise ValueError(f"{tag}: existing mirror has no source tag")
+    tagged_commit = ""
     if origin_tag:
-        _, origin_commit = fetch_tag(FORK_GIT, tag, "refs/sync/fork-tag")
-        if origin_commit != commit:
-            raise ValueError(f"{tag}: fork tag points to a different commit")
+        _, tagged_commit = fetch_tag(FORK_GIT, tag, "refs/sync/fork-tag")
+        if not is_ancestor(commit, tagged_commit) or not is_ancestor(tagged_commit, refresh_base()):
+            raise ValueError(f"{tag}: fork tag does not identify this integration in main")
+    marker = f"<!-- exdesktop-upstream:{release_id}:{commit}:{tagged_commit} -->"
+    if existing and marker not in (existing.get("body") or ""):
+        raise ValueError(f"{tag}: existing release is not owned by this workflow")
     upstream_assets = release_assets(UPSTREAM, release)
     fork_assets = release_assets(FORK, existing) if existing else []
     missing = missing_assets(upstream_assets, fork_assets)
-    ensure_synced(tag, tag_object, commit, dry_run)
+    integration = ensure_synced(tag, tag_object, commit, dry_run)
     if not upstream_assets:
         print(f"{tag}: upstream has no binaries yet; leaving release unpublished", flush=True)
         return
@@ -236,12 +241,13 @@ def ensure_release(release, existing, upstream_latest, dry_run):
 
     verify_upstream_tag()
     if not origin_tag:
+        tagged_commit = integration
         ref = f"refs/tags/{tag}"
-        output("git", *GH_GIT, "push", f"--force-with-lease={ref}:", FORK_GIT, f"{tag_object}:{ref}")
+        output("git", *GH_GIT, "push", f"--force-with-lease={ref}:", FORK_GIT, f"{tagged_commit}:{ref}")
     if not existing:
         output("gh", "release", "create", tag, "-R", FORK, "--verify-tag", "--draft",
                "--latest=false", "--title", f"exDesktop {tag} (upstream mirror)",
-               "--notes", notes(tag, release_id, commit),
+               "--notes", notes(tag, release_id, commit, tagged_commit),
                f"--prerelease={str(prerelease).lower()}")
         existing = next(r for r in github_releases(FORK) if r["tag_name"] == tag)
     with tempfile.TemporaryDirectory(prefix="exdesktop-mirror-") as directory:
