@@ -51,7 +51,7 @@ jobs:
               sudo rm -rf "$x"
             fi
           done
-          ls -la /Applications | grep Xcode
+          ls -ld /Applications/Xcode*.app
           df -h /
 
       - name: Checkout
@@ -145,7 +145,7 @@ jobs:
               sudo rm -rf "$x"
             fi
           done
-          ls -la /Applications | grep Xcode
+          ls -ld /Applications/Xcode*.app
           df -h /
 
       - name: Checkout
