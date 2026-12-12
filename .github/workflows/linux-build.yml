@@ -1,22 +1,27 @@
 name: Linux build
-run-name: Linux build ${{ inputs.tag || github.ref_name }}
-
 on:
-  release:
-    types: [published]
-  workflow_dispatch:
+  workflow_call:
     inputs:
       tag:
-        description: Release tag to attach files to
-        required: false
+        required: true
+        type: string
+      source:
+        required: true
+        type: string
+    secrets:
+      TDESKTOP_API_ID:
+        required: true
+      TDESKTOP_API_HASH:
+        required: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   linux:
     name: Rocky Linux 8
     runs-on: ubuntu-latest
+    timeout-minutes: 330
 
     env:
       IMAGE_TAG: exdesktop:centos_env
@@ -25,8 +30,22 @@ jobs:
       - name: Clone
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ inputs.source }}
           persist-credentials: false
           submodules: recursive
+
+      - name: Verify the build input and Wayland patch
+        env:
+          BUILD_SOURCE: ${{ inputs.source }}
+          API_ID: ${{ secrets.TDESKTOP_API_ID }}
+          API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$BUILD_SOURCE"
+          test "$(git -C Telegram/lib_ui rev-parse HEAD)" = 81b8108dfe29c58c88ab1a6af217f463b8983a8c
+          if [[ ! "$API_ID" =~ ^[0-9]+$ || ! "$API_HASH" =~ ^[a-fA-F0-9]{32}$ ]]; then
+            echo "::error::Set the Telegram application ID and hash in repository Actions secrets."
+            exit 1
+          fi
 
       - name: Generate Dockerfile
         run: |
@@ -114,12 +133,8 @@ jobs:
         env:
           TAG_INPUT: ${{ inputs.tag }}
         run: |
-          VERSION=$(sed -n 's/.*AppVersionStr = "\([^"]*\)".*/\1/p' Telegram/SourceFiles/core/version.h)
-          if [ "$GITHUB_EVENT_NAME" = "release" ]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-          elif [ -n "$TAG_INPUT" ]; then
-            VERSION="${TAG_INPUT#v}"
-          fi
+          [[ "$TAG_INPUT" =~ ^v[0-9]+([.][0-9]+)+([.-][A-Za-z0-9]+)*$ ]]
+          VERSION="${TAG_INPUT#v}"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           docker run --rm \
             -u "$(id -u)" \
@@ -171,16 +186,30 @@ jobs:
             '
           ls -la "exDesktop-linux-x64.$VERSION.tar.gz"
 
-      - name: Upload artifact
+      - name: Validate archive and record provenance
+        env:
+          BUILD_SOURCE: ${{ inputs.source }}
+          TAG_INPUT: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          archive="exDesktop-linux-x64.$VERSION.tar.gz"
+          tar --list --gzip --file "$archive" > "$RUNNER_TEMP/exdesktop-archive-list"
+          grep -Fx exDesktop/exDesktop-bin "$RUNNER_TEMP/exdesktop-archive-list"
+          grep -Fx exDesktop/exDesktop "$RUNNER_TEMP/exdesktop-archive-list"
+          test -x pkg/exDesktop/exDesktop-bin
+          readelf -h pkg/exDesktop/exDesktop-bin | grep 'X86-64'
+          sh -n pkg/exDesktop/exDesktop
+          mkdir fork-artifact
+          mv "$archive" fork-artifact/
+          cd fork-artifact
+          sha256sum "$archive" > SHA256SUMS
+          printf 'repo=%s\nsource=%s\nlib_ui=%s\ntag=%s\n' \
+            "$GITHUB_REPOSITORY" "$BUILD_SOURCE" "$(git -C ../Telegram/lib_ui rev-parse HEAD)" "$TAG_INPUT" > BUILDINFO
+
+      - name: Upload verified fork build
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: exDesktop-linux-x64
-          path: exDesktop-linux-x64.*.tar.gz
+          name: exdesktop-fork-release
+          path: fork-artifact/
+          if-no-files-found: error
           retention-days: 7
-
-      - name: Attach to release
-        if: github.event_name == 'release' || inputs.tag != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.event_name == 'release' && github.ref_name || inputs.tag }}
-        run: gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "exDesktop-linux-x64.$VERSION.tar.gz" --clobber

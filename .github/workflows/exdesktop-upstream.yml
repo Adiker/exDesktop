@@ -1,8 +1,8 @@
-name: Sync and mirror exDesktop releases
+name: Sync upstream and build exDesktop for Linux
 
 on:
   schedule:
-    - cron: '37 * * * *'
+    - cron: '43 * * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -17,9 +17,16 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/exdesktop-upstream.yml'
+      - '.github/workflows/linux-build.yml'
       - '.github/scripts/*exdesktop*'
+      - '.gitmodules'
+      - 'Telegram/lib_ui'
 
 permissions: {}
+
+concurrency:
+  group: exdesktop-upstream-${{ github.event_name == 'pull_request' && github.ref || 'release' }}
+  cancel-in-progress: false
 
 jobs:
   preview:
@@ -33,31 +40,71 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: python3 -m unittest discover -s .github/scripts -p 'test_exdesktop_sync.py' -v
+      - run: python3 -m unittest discover -s .github/scripts -p 'test_exdesktop*.py' -v
       - name: Preview the live upstream release plan
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
-        run: python3 .github/scripts/exdesktop_sync.py --dry-run --tag="$RELEASE_TAG"
+        run: python3 .github/scripts/exdesktop_fork_release.py --dry-run --tag="$RELEASE_TAG"
 
-  sync:
+  prepare:
     if: github.repository == 'Adiker/exDesktop' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run))
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 15
     permissions:
       contents: write
       pull-requests: write
-    concurrency:
-      group: exdesktop-upstream-release
-      cancel-in-progress: false
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      source: ${{ steps.plan.outputs.source }}
+      upstream_commit: ${{ steps.plan.outputs.upstream_commit }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: python3 -m unittest discover -s .github/scripts -p 'test_exdesktop_sync.py' -v
-      - name: Merge upstream releases and mirror verified assets
+      - run: python3 -m unittest discover -s .github/scripts -p 'test_exdesktop*.py' -v
+      - name: Integrate upstream and pin source for the fork build
+        id: plan
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
-        run: python3 .github/scripts/exdesktop_sync.py --tag="$RELEASE_TAG"
+        run: python3 .github/scripts/exdesktop_fork_release.py --tag="$RELEASE_TAG"
+
+  build-linux:
+    needs: prepare
+    if: needs.prepare.outputs.tag != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/linux-build.yml
+    with:
+      tag: ${{ needs.prepare.outputs.tag }}
+      source: ${{ needs.prepare.outputs.source }}
+    secrets:
+      TDESKTOP_API_ID: ${{ secrets.TDESKTOP_API_ID }}
+      TDESKTOP_API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
+
+  publish:
+    needs: [prepare, build-linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: exdesktop-fork-release
+          path: fork-artifact
+      - name: Publish only the verified build from the fork
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD_SOURCE: ${{ needs.prepare.outputs.source }}
+          UPSTREAM_COMMIT: ${{ needs.prepare.outputs.upstream_commit }}
+        run: |
+          python3 .github/scripts/exdesktop_fork_release.py --tag="$RELEASE_TAG" \
+            --source="$BUILD_SOURCE" --upstream-commit="$UPSTREAM_COMMIT" --directory=fork-artifact

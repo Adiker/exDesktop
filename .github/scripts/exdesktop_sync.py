@@ -165,7 +165,7 @@ def ensure_synced(tag, tag_object, commit, dry_run):
                "--title", f"Sync exDesktop upstream {tag}",
                "--body", f"Merge [upstream {tag}](https://github.com/{UPSTREAM}/releases/tag/{tag}) "
                          f"at commit `{commit}`. Checked for merge conflicts. "
-                         "The release mirrors the upstream binaries; it does not rebuild them.")
+                         "The Linux release builds from the integrated fork after synchronization.")
         prs = json.loads(output("gh", "pr", "list", "-R", FORK, "--state", "open",
                                 "--base", BASE, "--head", branch, "--json", "number,headRefOid,isCrossRepository"))
     if len(prs) != 1 or prs[0]["headRefOid"] != candidate or prs[0]["isCrossRepository"]:
