@@ -134,11 +134,29 @@ def ensure_synced(tag, tag_object, commit, dry_run):
     branch = f"automation/exdesktop/{tag}"
     ref = f"refs/heads/{branch}"
     old = remote_ref(FORK_GIT, ref)
-    if not old:
-        # An empty lease prevents a concurrent creation from being overwritten.
-        output("git", *GH_GIT, "push", f"--force-with-lease={ref}:", FORK_GIT, f"{commit}:{ref}")
-    elif old != commit:
-        raise ValueError(f"{branch} has different commits; refusing to overwrite it")
+    candidate = ""
+    if old:
+        output("git", "fetch", "--no-tags", FORK_GIT, f"+{ref}:refs/sync/previous")
+        old_head, *parents = output("git", "rev-list", "--parents", "-1", "refs/sync/previous").split()
+        if (old_head != old or len(parents) != 2 or parents[1] != commit
+                or not is_ancestor(parents[0], base)
+                or output("git", "rev-parse", f"{old}^{{tree}}") != merge_tree(parents[0], commit)
+                or output("git", "show", "-s", "--format=%an <%ae>", old)
+                != "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"):
+            raise ValueError(f"{branch} has unexpected commits; refusing to overwrite it")
+        if parents[0] == base:
+            candidate = old
+    if not candidate:
+        # Attach upstream as the second parent, but publish the tested merge
+        # tree. A raw upstream branch could reintroduce older workflow files,
+        # which the GitHub App token is not authorized to change.
+        identity = ("-c", "user.name=github-actions[bot]", "-c",
+                    "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+                    "-c", "commit.gpgsign=false")
+        candidate = output("git", *identity, "commit-tree", tree, "-p", base, "-p", commit,
+                           "-m", f"Merge exDesktop upstream {tag}")
+        output("git", *GH_GIT, "push", f"--force-with-lease={ref}:{old}",
+               FORK_GIT, f"{candidate}:{ref}")
 
     prs = json.loads(output("gh", "pr", "list", "-R", FORK, "--state", "open",
                             "--base", BASE, "--head", branch, "--json", "number,headRefOid,isCrossRepository"))
@@ -150,7 +168,7 @@ def ensure_synced(tag, tag_object, commit, dry_run):
                          "The release mirrors the upstream binaries; it does not rebuild them.")
         prs = json.loads(output("gh", "pr", "list", "-R", FORK, "--state", "open",
                                 "--base", BASE, "--head", branch, "--json", "number,headRefOid,isCrossRepository"))
-    if len(prs) != 1 or prs[0]["headRefOid"] != commit or prs[0]["isCrossRepository"]:
+    if len(prs) != 1 or prs[0]["headRefOid"] != candidate or prs[0]["isCrossRepository"]:
         raise ValueError("Cannot verify the synchronization PR head")
     if refresh_base() != base or remote_ref(UPSTREAM_GIT, f"refs/tags/{tag}") != tag_object:
         raise ValueError("main or the upstream tag changed after PR creation; rerun")
@@ -158,7 +176,7 @@ def ensure_synced(tag, tag_object, commit, dry_run):
     print(f"https://github.com/{FORK}/pull/{number}", flush=True)
     # Use the normal PR merge endpoint (no --admin, no push to main), so GitHub
     # can enforce any required checks/reviews or branch rules.
-    output("gh", "pr", "merge", number, "-R", FORK, "--merge", "--match-head-commit", commit)
+    output("gh", "pr", "merge", number, "-R", FORK, "--merge", "--match-head-commit", candidate)
     if not is_ancestor(commit, refresh_base()):
         raise ValueError("GitHub has not merged the upstream commit yet; release not published")
     # Keep the branch: a rerun is idempotent and need not delete remote refs.
