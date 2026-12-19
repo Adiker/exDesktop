@@ -118,6 +118,8 @@ jobs:
             pacman -Syu --noconfirm --needed curl libarchive zstd desktop-file-utils
             useradd -m builder
             cd /work
+            pacman -S --noconfirm --needed cairo fontconfig freetype2 hicolor-icon-theme libx11 libxcb pango
+            pacman -U --noconfirm exdesktop-bin-7.5.1.3-2-x86_64.pkg.tar.zst
             chown -R builder:builder /work
             runuser -u builder -- makepkg --noconfirm -g > checksums
             cat checksums >> PKGBUILD
@@ -127,7 +129,6 @@ jobs:
             runuser -u builder -- makepkg --noconfirm --source
             test -s "$PACKAGE"
             test -s "$RECIPE"
-            pacman -U --noconfirm exdesktop-bin-7.5.1.3-2-x86_64.pkg.tar.zst
             pacman -U --noconfirm "$PACKAGE"
             test "$(pacman -Q exdesktop-bin)" = "exdesktop-bin $VERSION-1"
             pacman -Qkk exdesktop-bin
