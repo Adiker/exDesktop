@@ -1,0 +1,150 @@
+name: Complete exDesktop release assets
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing fork release tag (blank selects latest built release)
+        type: string
+  workflow_run:
+    workflows: [Sync upstream and build exDesktop for Linux]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: '21 */6 * * *'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/exdesktop-release-assets.yml']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: exdesktop-release-assets
+  cancel-in-progress: false
+
+jobs:
+  assets:
+    if: github.repository == 'Adiker/exDesktop' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REQUESTED_TAG: ${{ inputs.tag }}
+      FORK: Adiker/exDesktop
+      UPSTREAM: metawka/exDesktop
+    steps:
+      - name: Verify the fork build and select missing assets
+        id: plan
+        run: |
+          set -euo pipefail
+          if [[ -n "$REQUESTED_TAG" ]]; then
+            TAG="$REQUESTED_TAG"
+          else
+            TAG=$(gh api "repos/$FORK/releases?per_page=30" --jq '[.[] | select(.draft == false and ((.body // "") | contains("<!-- exdesktop-fork-linux:")))][0].tag_name // empty')
+          fi
+          [[ -n "$TAG" ]] || exit 0
+          [[ "$TAG" =~ ^v[0-9]+([.][0-9]+){3}$ ]] || { echo "Unsupported release tag: $TAG"; exit 1; }
+          VERSION=${TAG#v}
+          gh api "repos/$FORK/releases/tags/$TAG" > fork.json
+          gh api "repos/$UPSTREAM/releases/tags/$TAG" > upstream.json
+          upstream_id=$(jq -er '.id' upstream.json)
+          source=$(jq -er --arg id "$upstream_id" '.body | capture("<!-- exdesktop-fork-linux:" + $id + ":(?<source>[0-9a-f]{40}) -->").source' fork.json)
+          [[ "$(jq -r '.draft' fork.json)" == false ]]
+          linux="exDesktop-linux-x64.$VERSION.tar.gz"
+          linux_digest=$(jq -er --arg n "$linux" '.assets[] | select(.name == $n) | .digest | select(test("^sha256:[0-9a-f]{64}$"))' fork.json)
+          source_ref=$(gh api "repos/$FORK/commits/$TAG" --jq .sha)
+          if [[ "$TAG" != v7.5.1.3 ]]; then test "$source_ref" = "$source"; fi
+          mkdir -p assets
+          gh release download "$TAG" -R "$FORK" -p BUILDINFO -p SHA256SUMS -D assets
+          grep -Fx "repo=$FORK" assets/BUILDINFO
+          grep -Fx "source=$source" assets/BUILDINFO
+          grep -Fx "tag=$TAG" assets/BUILDINFO
+          printf '%s  %s\n' "${linux_digest#sha256:}" "$linux" | cmp - assets/SHA256SUMS
+          package="exdesktop-bin-$VERSION-1-x86_64.pkg.tar.zst"
+          recipe="exdesktop-bin-$VERSION-1.src.tar.gz"
+          if [[ "$TAG" != v7.5.1.3 ]]; then
+            count=$(jq --arg a "$package" --arg b "$recipe" '[.assets[] | select(.name == $a or .name == $b or .name == "SHA256SUMS-arch")] | length' fork.json)
+            if [[ "$count" != 3 ]]; then
+              echo "arch=true" >> "$GITHUB_OUTPUT"
+              printf 'PACKAGE=%s\nRECIPE=%s\n' "$package" "$recipe" >> "$GITHUB_ENV"
+            fi
+          fi
+          printf 'TAG=%s\nVERSION=%s\nLINUX_ARCHIVE=%s\nLINUX_DIGEST=%s\nSOURCE=%s\n' "$TAG" "$VERSION" "$linux" "$linux_digest" "$source" >> "$GITHUB_ENV"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Mirror available Windows and macOS binaries without replacing assets
+        if: steps.plan.outputs.tag != ''
+        run: |
+          set -euo pipefail
+          for name in "exDesktop-setup-x64.$VERSION.exe" "exDesktop-portable-x64.$VERSION.zip" \
+            "exDesktop-macos-arm64.$VERSION.dmg" "exDesktop-macos-arm64.$VERSION.zip" \
+            "exDesktop-macos-x64.$VERSION.dmg" "exDesktop-macos-x64.$VERSION.zip"; do
+            expected=$(jq -r --arg n "$name" '.assets[] | select(.name == $n) | .digest // empty' upstream.json)
+            if [[ -z "$expected" ]]; then echo "Not published upstream: $name"; continue; fi
+            [[ "$expected" =~ ^sha256:[0-9a-f]{64}$ ]]
+            present=$(jq -r --arg n "$name" '.assets[] | select(.name == $n) | .digest // empty' fork.json)
+            if [[ -n "$present" ]]; then test "$present" = "$expected"; continue; fi
+            gh release download "$TAG" -R "$UPSTREAM" -p "$name" -D assets
+            (cd assets; printf '%s  %s\n' "${expected#sha256:}" "$name" | sha256sum -c)
+            gh release upload "$TAG" -R "$FORK" "assets/$name"
+            test "$(gh api "repos/$FORK/releases/tags/$TAG" --jq ".assets[] | select(.name == \"$name\") | .digest")" = "$expected"
+          done
+
+      - name: Prepare verified Arch package sources
+        if: steps.plan.outputs.arch == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p arch-work
+          gh release download v7.5.1.3 -R "$FORK" -p exdesktop-bin-7.5.1.3-2.src.tar.gz -D assets
+          printf '%s  %s\n' 841ac6015bd2836bf1572e85649c99307303d2a179d333ed27f6272439fb0d43 assets/exdesktop-bin-7.5.1.3-2.src.tar.gz | sha256sum -c
+          tar xf assets/exdesktop-bin-7.5.1.3-2.src.tar.gz -C arch-work
+          cd arch-work/exdesktop-bin
+          sed -i -e "s/^pkgver=.*/pkgver=$VERSION/" -e 's/^pkgrel=.*/pkgrel=1/' \
+            -e "s|https://raw.githubusercontent.com/metawka/exDesktop/v\\\$pkgver/|https://raw.githubusercontent.com/$FORK/$SOURCE/|" PKGBUILD
+          grep -F "$FORK/$SOURCE/LICENSE" PKGBUILD
+          sed -i '/^sha256sums=(/,/^[[:space:]]*[^[:space:]]*)$/d' PKGBUILD
+          cp ../../assets/BUILDINFO fork-BUILDINFO
+          gh release download "$TAG" -R "$FORK" -p "$LINUX_ARCHIVE" -D ../../assets
+          (cd ../../assets; sha256sum -c SHA256SUMS)
+          cp "../../assets/$LINUX_ARCHIVE" "exDesktop-linux-x64-$VERSION.tar.gz"
+          gh release download v7.5.1.3 -R "$FORK" -p exdesktop-bin-7.5.1.3-2-x86_64.pkg.tar.zst
+          printf '%s  %s\n' 8774cd972673dca58ee9c6adcf3badcc6457142829382a1b10c8fb0d1a729393 exdesktop-bin-7.5.1.3-2-x86_64.pkg.tar.zst | sha256sum -c
+
+      - name: Build Arch package and verify a clean upgrade
+        if: steps.plan.outputs.arch == 'true'
+        run: |
+          set -euo pipefail
+          docker run --rm -e VERSION -e PACKAGE -e RECIPE -v "$PWD/arch-work/exdesktop-bin:/work" archlinux:base-devel bash -euo pipefail -c '
+            pacman -Syu --noconfirm --needed curl libarchive zstd desktop-file-utils
+            useradd -m builder
+            cd /work
+            chown -R builder:builder /work
+            runuser -u builder -- makepkg --noconfirm -g > checksums
+            cat checksums >> PKGBUILD
+            runuser -u builder -- makepkg --noconfirm --verifysource
+            runuser -u builder -- makepkg --noconfirm
+            runuser -u builder -- makepkg --printsrcinfo > .SRCINFO
+            runuser -u builder -- makepkg --noconfirm --source
+            test -s "$PACKAGE"
+            test -s "$RECIPE"
+            pacman -U --noconfirm exdesktop-bin-7.5.1.3-2-x86_64.pkg.tar.zst
+            pacman -U --noconfirm "$PACKAGE"
+            test "$(pacman -Q exdesktop-bin)" = "exdesktop-bin $VERSION-1"
+            pacman -Qkk exdesktop-bin
+            desktop-file-validate /usr/share/applications/exdesktop.desktop
+            cmp fork-BUILDINFO /usr/share/licenses/exdesktop-bin/fork-BUILDINFO
+            sha256sum "$PACKAGE" "$RECIPE" > SHA256SUMS-arch
+          '
+
+      - name: Attach verified Arch packages to the existing release
+        if: steps.plan.outputs.arch == 'true'
+        working-directory: arch-work/exdesktop-bin
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS-arch
+          for asset in "$PACKAGE" "$RECIPE" SHA256SUMS-arch; do
+            expected="sha256:$(sha256sum "$asset" | cut -d' ' -f1)"
+            present=$(gh api "repos/$FORK/releases/tags/$TAG" --jq ".assets[] | select(.name == \"$asset\") | .digest")
+            if [[ -z "$present" ]]; then gh release upload "$TAG" -R "$FORK" "$asset"; else test "$present" = "$expected"; fi
+            test "$(gh api "repos/$FORK/releases/tags/$TAG" --jq ".assets[] | select(.name == \"$asset\") | .digest")" = "$expected"
+          done
