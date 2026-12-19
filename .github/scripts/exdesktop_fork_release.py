@@ -11,7 +11,7 @@ import tarfile
 
 import exdesktop_sync as sync
 
-FIXED_LIB_UI = "81b8108dfe29c58c88ab1a6af217f463b8983a8c"
+FIXED_LIB_UI = "11795640530bcc291c49953da86c47a3cfa8cb35"
 LEGACY_TAG = "v7.5.1.3"
 LEGACY_ASSET_SHA = "sha256:acf92cdfebfd7dfd8a696c0bec93ef303514ee47f7acafe111eb14765680be3c"
 VERSION_TAG = re.compile(r"v[0-9]+(?:\.[0-9]+)+(?:[-.][A-Za-z0-9]+)*\Z")
