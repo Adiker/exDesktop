@@ -66,7 +66,9 @@ def prepare(requested, dry_run):
             integration = sync.ensure_synced(tag, tag_object, commit, dry_run)
         if dry_run:
             print(f"{tag}: would build Linux from the integrated fork.")
-            continue
+            # Match the real prepare job: only the first pending release is
+            # processed per invocation; later releases need their own plan.
+            return
         if not has_fixed_tree(integration):
             raise ValueError("upstream synchronization displaced the reviewed Wayland scroll fix")
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as file:
