@@ -11,7 +11,7 @@ import tarfile
 
 import exdesktop_sync as sync
 
-FIXED_LIB_UI = "11795640530bcc291c49953da86c47a3cfa8cb35"
+FIXED_LIB_UI = "3214278a959539f22cef66c8f99a5f0f80f20327"
 LEGACY_TAG = "v7.5.1.3"
 LEGACY_ASSET_SHA = "sha256:acf92cdfebfd7dfd8a696c0bec93ef303514ee47f7acafe111eb14765680be3c"
 VERSION_TAG = re.compile(r"v[0-9]+(?:\.[0-9]+)+(?:[-.][A-Za-z0-9]+)*\Z")
@@ -57,7 +57,13 @@ def prepare(requested, dry_run):
         base = sync.refresh_base()
         if not has_fixed_tree("HEAD" if dry_run else base):
             raise ValueError("main no longer pins the reviewed Wayland scroll fix")
-        integration = sync.ensure_synced(tag, tag_object, commit, dry_run)
+        # A manual conflict-resolution PR already contains the upstream tag.
+        # Preview that integrated tree rather than re-merging the conflicting
+        # remote base. A real release still requires integration into main.
+        if dry_run and sync.is_ancestor(base, "HEAD") and sync.is_ancestor(commit, "HEAD"):
+            integration = sync.output("git", "rev-parse", "HEAD")
+        else:
+            integration = sync.ensure_synced(tag, tag_object, commit, dry_run)
         if dry_run:
             print(f"{tag}: would build Linux from the integrated fork.")
             continue
