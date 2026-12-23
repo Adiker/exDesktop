@@ -53,6 +53,22 @@ class ForkReleaseTests(unittest.TestCase):
             with self.subTest(tag=tag), self.assertRaises(ValueError):
                 release.paths(tag)
 
+    def test_preview_uses_integrated_pr_instead_of_conflicting_base(self):
+        upstream = {"tag_name": self.tag, "id": 123, "draft": False,
+                    "published_at": "2026-12-23T00:00:00Z"}
+        later = {**upstream, "tag_name": "v7.5.3.3", "id": 124,
+                 "published_at": "2026-12-23T01:00:00Z"}
+        with patch.object(release.sync, "github_releases", side_effect=[[upstream, later], []]), \
+                patch.object(release.sync, "fetch_tag", return_value=("tag", "upstream")) as fetch, \
+                patch.object(release.sync, "refresh_base", return_value="base"), \
+                patch.object(release, "has_fixed_tree", return_value=True), \
+                patch.object(release.sync, "is_ancestor", return_value=True), \
+                patch.object(release.sync, "output", return_value=self.source), \
+                patch.object(release.sync, "ensure_synced") as sync:
+            release.prepare("", dry_run=True)
+            sync.assert_not_called()
+            fetch.assert_called_once_with(release.sync.UPSTREAM_GIT, self.tag, "refs/sync/upstream-tag")
+
     def test_publisher_does_not_touch_release_if_artifact_is_wrong(self):
         with patch.object(release, "api") as api, self.assertRaisesRegex(ValueError, "provenance"):
             release.publish(self.tag, "b" * 40, "c" * 40, self.directory)
