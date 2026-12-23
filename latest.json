@@ -1,53 +1,53 @@
 {
-  "tag_name": "v7.5.3.1",
-  "name": "exDesktop 7.5.3.1",
-  "body": "Added:\n- Updated to Telegram Desktop 7.5.3: News section and crash fixes\n- Character counter in all input fields, including Saved Messages, topics, file captions and editing\n- MD3: message notifications\n- MD3: Telegram toasts\n- Pixel notification sound, with a choice of Pixel, Telegram or a custom file\n- Client feature recommendations on the home screen\n- Separate home screen settings in Appearance\n- Option to turn off lyrics loading\n- Plugins: desktop compatibility score before installation\n- Plugins: icons for menu items and settings rows\n- Plugins: minimum exDesktop version with a warning on installation\n- Plugins: clickable author usernames\n- Plugins: new APIs for the player, media library, message field, folders, photo viewer, chat header and command suggestions\n- Plugins: one code base for desktop and Android\n\nImproved:\n- Plugin windows: effects, touch input, layout and backgrounds\n- MD3: AI porting, security analysis and unknown source windows\n- Mini player as three bubbles without a background\n- Home screen without overlaps and jumps when returning from a chat\n- Streamer mode on the home screen hides only messages\n- Folder highlight on click and shortened long folder names\n- Standard music view in the profile matches Telegram\n- Plugin safe mode turns on only after a crash caused by a plugin\n- AI keys and AI chat history are stored encrypted and excluded from settings export\n- Switching streamer and ghost mode by link requires confirmation\n- Readable plugin error messages\n\nFixed:\n- Username cut off next to badges\n- Premium emoji when editing and in captions\n- Ghost mode with animated emoji\n- Crash when opening windows of some plugins\n- Plugins lost their trusted source status after a restart\n- Message spacing matches Telegram again\n- Many other bugs and shortcomings\n\nInstallation:\n- `exDesktop-setup-x64.7.5.3.1.exe` - Windows installer\n- `exDesktop-portable-x64.7.5.3.1.zip` - Windows portable version\n- Linux and macOS files are added a few hours after the release\n- Windows: `irm https://raw.githubusercontent.com/metawka/exDesktop/main/install.ps1 | iex`\n- Linux / macOS: `curl -fsSL https://raw.githubusercontent.com/metawka/exDesktop/main/install.sh | sh`",
-  "published_at": "2026-12-19T13:44:14Z",
+  "tag_name": "v7.5.3.3",
+  "name": "exDesktop 7.5.3.3",
+  "body": "Fixed:\n- Crash on launch for users with a bot that has topics\n\nInstallation:\n- `exDesktop-setup-x64.7.5.3.3.exe` - Windows installer\n- `exDesktop-portable-x64.7.5.3.3.zip` - Windows portable version\n- Linux and macOS files are added a few hours after the release\n- Windows: `irm https://raw.githubusercontent.com/metawka/exDesktop/main/install.ps1 | iex`\n- Linux / macOS: `curl -fsSL https://raw.githubusercontent.com/metawka/exDesktop/main/install.sh | sh`",
+  "published_at": "2026-12-23T00:03:49Z",
   "prerelease": false,
   "draft": false,
-  "html_url": "https://github.com/metawka/exDesktop/releases/tag/v7.5.3.1",
+  "html_url": "https://github.com/metawka/exDesktop/releases/tag/v7.5.3.3",
   "assets": [
     {
-      "name": "exDesktop-linux-x64.7.5.3.1.tar.gz",
-      "size": 163609624,
-      "browser_download_url": "https://github.com/metawka/exDesktop/releases/download/v7.5.3.1/exDesktop-linux-x64.7.5.3.1.tar.gz",
-      "digest": "sha256:d6dea015f18b1885975375bd473734d2f0efe32a625c5a8582e33de1cbb04e11"
+      "name": "exDesktop-linux-x64.7.5.3.3.tar.gz",
+      "size": 166796929,
+      "browser_download_url": "https://github.com/metawka/exDesktop/releases/download/v7.5.3.3/exDesktop-linux-x64.7.5.3.3.tar.gz",
+      "digest": "sha256:629843e62d117561861275b7819508878c5fbca77f2728175e4d08eeefa9ae6d"
     },
     {
-      "name": "exDesktop-macos-arm64.7.5.3.1.dmg",
-      "size": 298863150,
-      "browser_download_url": "https://github.com/metawka/exDesktop/releases/download/v7.5.3.1/exDesktop-macos-arm64.7.5.3.1.dmg",
-      "digest": "sha256:2ee86075d13f218351c1ff1a5c37d3b2c69da43247528255f778192d9834d293"
+      "name": "exDesktop-macos-arm64.7.5.3.3.dmg",
+      "size": 305897045,
+      "browser_download_url": "https://github.com/metawka/exDesktop/releases/download/v7.5.3.3/exDesktop-macos-arm64.7.5.3.3.dmg",
+      "digest": "sha256:05f15bd610f72150a14ca2409e7e4b266c0d3b22001f395cf5ca538215d78a0f"
     },
     {
-      "name": "exDesktop-macos-arm64.7.5.3.1.zip",
-      "size": 246548252,
-      "browser_download_url": "https://github.com/metawka/exDesktop/releases/download/v7.5.3.1/exDesktop-macos-arm64.7.5.3.1.zip",
-      "digest": "sha256:6429b9365f008101e7907949e072b650cec78d61b6270f4eca9bec1c4e869f73"
+      "name": "exDesktop-macos-arm64.7.5.3.3.zip",
+      "size": 252576375,
+      "browser_download_url": "https://github.com/metawka/exDesktop/releases/download/v7.5.3.3/exDesktop-macos-arm64.7.5.3.3.zip",
+      "digest": "sha256:198998e5a01ab7159013999ccdcc39139d6d92b3910a35163872f6b6a8052fda"
     },
     {
-      "name": "exDesktop-macos-x64.7.5.3.1.dmg",
-      "size": 301153574,
-      "browser_download_url": "https://github.com/metawka/exDesktop/releases/download/v7.5.3.1/exDesktop-macos-x64.7.5.3.1.dmg",
-      "digest": "sha256:1a6ba59890016aa62fd1dc7022a8264d5e508d5e7d853eb2003f9d6b7dcb8df8"
+      "name": "exDesktop-macos-x64.7.5.3.3.dmg",
+      "size": 307967175,
+      "browser_download_url": "https://github.com/metawka/exDesktop/releases/download/v7.5.3.3/exDesktop-macos-x64.7.5.3.3.dmg",
+      "digest": "sha256:4c0e3e9c1f9f19cdfc4c45feab96b5690d518b53908009c0c92afb17da732595"
     },
     {
-      "name": "exDesktop-macos-x64.7.5.3.1.zip",
-      "size": 245339824,
-      "browser_download_url": "https://github.com/metawka/exDesktop/releases/download/v7.5.3.1/exDesktop-macos-x64.7.5.3.1.zip",
-      "digest": "sha256:69bb62d0b470a888d45739bba6c44e8cb91d255ddfae0e79d85080851698ace9"
+      "name": "exDesktop-macos-x64.7.5.3.3.zip",
+      "size": 251380761,
+      "browser_download_url": "https://github.com/metawka/exDesktop/releases/download/v7.5.3.3/exDesktop-macos-x64.7.5.3.3.zip",
+      "digest": "sha256:22d63ed45ae5bf7ac2991b36431ad8dad92dfc6f99a66d05f248799fcc553f66"
     },
     {
-      "name": "exDesktop-portable-x64.7.5.3.1.zip",
-      "size": 136777079,
-      "browser_download_url": "https://github.com/metawka/exDesktop/releases/download/v7.5.3.1/exDesktop-portable-x64.7.5.3.1.zip",
-      "digest": "sha256:125286c6a9db9cf5cbb82919a9a6ba7079e2af3949d65099bb47d181462baae5"
+      "name": "exDesktop-portable-x64.7.5.3.3.zip",
+      "size": 141030230,
+      "browser_download_url": "https://github.com/metawka/exDesktop/releases/download/v7.5.3.3/exDesktop-portable-x64.7.5.3.3.zip",
+      "digest": "sha256:24e88f155c17f555c83420479d557f705bbabf7bae6f25ba479a03f716462133"
     },
     {
-      "name": "exDesktop-setup-x64.7.5.3.1.exe",
-      "size": 99435617,
-      "browser_download_url": "https://github.com/metawka/exDesktop/releases/download/v7.5.3.1/exDesktop-setup-x64.7.5.3.1.exe",
-      "digest": "sha256:9069ae8378fb096de3329449a0b2502d5460dd4f19733cd727a620ea2309566a"
+      "name": "exDesktop-setup-x64.7.5.3.3.exe",
+      "size": 103802737,
+      "browser_download_url": "https://github.com/metawka/exDesktop/releases/download/v7.5.3.3/exDesktop-setup-x64.7.5.3.3.exe",
+      "digest": "sha256:5fd5b382b709f94f3da0f0ce5808ced6dda71e985e230e8e6392b9bcc72a36ef"
     }
   ]
 }
