@@ -48,6 +48,19 @@ class ForkReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "provenance"):
             release.inspect_artifact(self.directory, self.tag, "b" * 40)
 
+    def test_mismatched_lib_ui_pin_is_rejected(self):
+        provenance = self.directory / "BUILDINFO"
+        mismatched = "0" * 40
+        self.assertNotEqual(release.FIXED_LIB_UI, mismatched)
+        provenance.write_text(provenance.read_text().replace(release.FIXED_LIB_UI, mismatched))
+        with self.assertRaisesRegex(ValueError, "provenance"):
+            release.inspect_artifact(self.directory, self.tag, self.source)
+
+    def test_build_verifies_the_same_lib_ui_pin(self):
+        workflow = Path(__file__).resolve().parents[1] / "workflows" / "linux-build.yml"
+        self.assertIn(f'test "$(git -C Telegram/lib_ui rev-parse HEAD)" = {release.FIXED_LIB_UI}',
+                      workflow.read_text())
+
     def test_invalid_tag_cannot_escape_directory(self):
         for tag in ("../../foo", "v7.5\nsource=evil", "v7.5..1"):
             with self.subTest(tag=tag), self.assertRaises(ValueError):
