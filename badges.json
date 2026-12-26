@@ -258,6 +258,21 @@
       "type": "custom",
       "text": "SQUADCREATOR",
       "emoji": "5411236022149219263"
+    },
+    {
+      "id": 1381903109,
+      "type": "custom",
+      "text": "слдтк",
+      "emoji": "5424696453949830099"
+    },
+    {
+      "id": 993766899,
+      "type": "donor"
+    },
+    {
+      "id": 8802554971,
+      "type": "custom",
+      "emoji": "5255865717655375375"
     }
   ],
   "channels": [
@@ -289,6 +304,10 @@
     },
     {
       "id": 9299605786,
+      "type": "developer"
+    },
+    {
+      "id": 9152294626,
       "type": "developer"
     }
   ],

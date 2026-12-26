@@ -41,7 +41,7 @@ jobs:
           API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
         run: |
           test "$(git rev-parse HEAD)" = "$BUILD_SOURCE"
-          test "$(git -C Telegram/lib_ui rev-parse HEAD)" = 3214278a959539f22cef66c8f99a5f0f80f20327
+          test "$(git -C Telegram/lib_ui rev-parse HEAD)" = 4aebbe161dcfbe9480a5ff1ec4fbd9424e7a1938
           if [[ ! "$API_ID" =~ ^[0-9]+$ || ! "$API_HASH" =~ ^[a-fA-F0-9]{32}$ ]]; then
             echo "::error::Set the Telegram application ID and hash in repository Actions secrets."
             exit 1
