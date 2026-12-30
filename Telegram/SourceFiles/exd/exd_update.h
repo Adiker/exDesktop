@@ -17,6 +17,7 @@ void Start();
 void CheckNow(Fn<void(CheckResult)> done);
 [[nodiscard]] rpl::producer<bool> AvailableValue();
 [[nodiscard]] QString AvailableVersion();
+[[nodiscard]] QString ReleasesUrl();
 void OpenRelease();
 void OpenAllReleases();
 void Install();

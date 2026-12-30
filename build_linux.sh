@@ -28,6 +28,7 @@ Usage:
 
 Commands:
   test                Run native exd_plugins C API verification suite
+  test-updates        Test Linux release selection and installers offline
   configure           Configure CMake for native host build
   build               Build Telegram binary on host
   docker              Build Telegram in official tdesktop Linux container
@@ -133,6 +134,14 @@ run_patch() {
 case "$MODE" in
     test)
         run_test
+        ;;
+    test-updates)
+        test_dir="$(mktemp -d)"
+        trap 'rm -rf "$test_dir"' EXIT
+        "${CXX:-c++}" -std=c++20 -ITelegram/SourceFiles tests/test_exd_linux_release.cpp \
+            $(pkg-config --cflags --libs Qt6Core) -o "$test_dir/updates"
+        "$test_dir/updates"
+        python3 -m unittest discover -s .github/scripts -p 'test_exdesktop*.py'
         ;;
     configure)
         run_configure "$@"

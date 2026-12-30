@@ -1,10 +1,6 @@
 #!/bin/sh
 set -eu
 
-REPO="metawka/exDesktop"
-API="https://api.github.com/repos/$REPO"
-DOWNLOADS="https://github.com/$REPO/releases/download/"
-
 ASSUME_YES=0
 LIST_ONLY=0
 DRY_RUN=0
@@ -220,6 +216,22 @@ header() {
 
 # Network
 fetch() {
+	if [ "$OS" = Linux ]; then
+		# Do not follow repository moves, arbitrary hosts or a second redirect.
+		response="$(curl -q -fsS --proto '=https' --retry 2 --connect-timeout 20 \
+			-w '%{http_code} %{redirect_url}' "$1" -o "$2" </dev/null)" || return 1
+		case "$response" in
+			"200 "*) return 0 ;;
+			"302 https://release-assets.githubusercontent.com/github-production-release-asset/1490226749/"*)
+				[ "$1" = "$API/releases?per_page=30" ] && return 1
+				case "$response" in *'..'*|*'%2e'*|*'%2E'*) return 1 ;; esac
+				code="$(curl -q -fsS --proto '=https' --retry 2 --connect-timeout 20 \
+					-w '%{http_code}' "${response#302 }" -o "$2" </dev/null)" || return 1
+				[ "$code" = 200 ] ;;
+			*) return 1 ;;
+		esac
+		return
+	fi
 	if command -v curl >/dev/null 2>&1; then
 		curl -fsSL --retry 2 --connect-timeout 20 "$1" -o "$2" 2>/dev/null </dev/null
 	else
@@ -242,8 +254,70 @@ JSON_WALK='
 	{ scalar(key[d], text($0)) }
 '
 
+# Only the Linux fork publishes this marker and single-line SHA256SUMS.
+linux_versions() {
+	python3 -I - "$TMP/releases.json" "$REPO" "$WITH_PRE" <<'PYTHON'
+import datetime, hashlib, json, re, sys
+
+path, repo, beta = sys.argv[1:]
+page = "https://github.com/" + repo + "/releases/"
+with open(path, encoding="utf-8") as file:
+    releases = json.load(file)
+if not isinstance(releases, list):
+    sys.exit(1)
+
+def asset(name):
+    items = [a for a in release["assets"] if a.get("name") == name]
+    if len(items) != 1:
+        return
+    item, = items
+    if (item.get("state") == "uploaded"
+            and item.get("browser_download_url") == page + "download/" + tag + "/" + name
+            and type(item.get("size")) is int and 0 < item["size"] < 2**31
+            and re.fullmatch(r"sha256:[0-9a-f]{64}", item.get("digest") or "")):
+        return item
+
+rows = []
+for release in releases:
+    tag = release.get("tag_name") or ""
+    pre = release.get("prerelease")
+    if (release.get("draft") is not False or type(pre) is not bool or (pre and beta != "1")
+            or not re.fullmatch(r"v[1-9][0-9]{0,2}(?:\.(?:0|[1-9][0-9]{0,2})){3}", tag)
+            or release.get("html_url") != page + "tag/" + tag
+            or not re.search(r"<!-- exdesktop-fork-linux:[1-9][0-9]*:[0-9a-f]{40} -->", release.get("body") or "")):
+        continue
+    date = datetime.datetime.strptime(release["published_at"], "%Y-%m-%dT%H:%M:%SZ")
+    version = tag[1:]
+    name = "exDesktop-linux-x64." + version + ".tar.gz"
+    archive, sums = asset(name), asset("SHA256SUMS")
+    if not archive or not sums or not asset("BUILDINFO"):
+        continue
+    sha = archive["digest"][7:]
+    line = (sha + "  " + name + "\n").encode()
+    if sums["size"] != len(line) or sums["digest"] != "sha256:" + hashlib.sha256(line).hexdigest():
+        continue
+    rows.append((tuple(map(int, version.split("."))), version, pre, date, archive, sha))
+
+for _, version, pre, date, archive, sha in sorted(rows, key=lambda row: row[0], reverse=True):
+    size = archive["size"]
+    print(version, int(pre), date.strftime("%d.%m.%Y"), round(size / 1048576), size,
+          "ready", 0, sha, archive["browser_download_url"], sep="|")
+PYTHON
+}
+
 load_versions() {
 	fetch "$API/releases?per_page=30" "$TMP/releases.json" || return 1
+	if [ "$OS" = Linux ]; then
+		linux_versions > "$TMP/versions.txt" 2>/dev/null || return 1
+		[ -s "$TMP/versions.txt" ] || fail "no verified Linux fork release available" "нет проверенных выпусков форка для Linux"
+	else
+		macos_versions || return 1
+	fi
+	[ -s "$TMP/versions.txt" ] || return 1
+	read_versions
+}
+
+macos_versions() {
 	RUNS_KNOWN=1
 	fetch "$API/actions/workflows/$WORKFLOW/runs?per_page=20" "$TMP/runs.json" || RUNS_KNOWN=0
 	if [ "$RUNS_KNOWN" = 1 ]; then
@@ -326,6 +400,9 @@ load_versions() {
 			print version "|" ($3 == "true") "|" date "|" int($5 / 1048576 + 0.5) "|" $5 "|" state "|" minutes "|" $6 "|" $7
 		}
 	' "$TMP/runs.txt" "$TMP/releases.txt" > "$TMP/versions.txt"
+}
+
+read_versions() {
 	COUNT=0
 	while IFS='|' read -r f_ver f_pre f_date f_mb f_size f_state f_min f_sha f_url; do
 		COUNT=$((COUNT + 1))
@@ -399,7 +476,7 @@ read_data_version() {
 }
 
 is_downgrade() {
-	[ "$DATA_VERSION" -gt "$(printf '%s\n' "$VERSION" | awk -F. '{ print $1 * 1000000 + $2 * 1000 + $3 }')" ]
+	[ "$DATA_VERSION" -gt "$(printf '%s\n' "$VERSION" | awk -F. '{ printf "%.0f", $1 * 1000000 + $2 * 1000 + $3 }')" ]
 }
 
 conf_value() {
@@ -692,7 +769,9 @@ verify() {
 	else
 		ACTUAL="$(shasum -a 256 < "$FILE" | cut -d ' ' -f 1)"
 	fi
-	[ "$ACTUAL" = "$DIGEST" ] || fail "checksum mismatch, the download is damaged or replaced" "контрольная сумма не совпадает, файл повреждён или подменён"
+	if [ "$ACTUAL" != "$DIGEST" ] || { [ "$OS" = Linux ] && [ "$(wc -c < "$FILE")" -ne "$SIZE" ]; }; then
+		fail "checksum mismatch, the download is damaged or replaced" "контрольная сумма не совпадает, файл повреждён или подменён"
+	fi
 	step_done
 }
 
@@ -714,7 +793,8 @@ install_linux() {
 	STAGE="$PREFIX.new.$$"
 	mkdir "$STAGE"
 	tar -xzf "$FILE" -C "$STAGE" || fail "archive is damaged" "архив повреждён"
-	[ -x "$STAGE/exDesktop/exDesktop" ] || fail "archive is damaged" "архив повреждён"
+	[ -x "$STAGE/exDesktop/exDesktop" ] && [ -x "$STAGE/exDesktop/exDesktop-bin" ] || fail "archive is damaged" "архив повреждён"
+	printf '%s\n' "$VERSION" > "$STAGE/exDesktop/.exdesktop-version"
 	swap_in "$STAGE/exDesktop"
 	mkdir -p "$HOME/.local/bin"
 	rm -f "$HOME/.local/bin/exdesktop"
@@ -809,6 +889,11 @@ launch() {
 }
 
 # System
+pacman_install() {
+	command -v pacman >/dev/null || return 1
+	pacman -Q exdesktop-bin >/dev/null 2>&1 || pacman -Qo "$PREFIX/exDesktop-bin" >/dev/null 2>&1
+}
+
 detect_system() {
 	OS="$(uname -s)"
 	ARCH="$(uname -m)"
@@ -816,13 +901,13 @@ detect_system() {
 		Linux)
 			[ "$ARCH" = "x86_64" ] || fail "only x86_64 builds are published for Linux" "для Linux публикуются только сборки x86_64"
 			PLATFORM_NAME="Linux x64"
-			WORKFLOW="linux-build.yml"
-			ASSET_HEAD="exDesktop-linux-x64."
-			ASSET_TAIL=".tar.gz"
+			REPO="Adiker/exDesktop"
+			command -v curl >/dev/null && command -v python3 >/dev/null || fail "curl and python3 are required" "нужны curl и python3"
 			DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/exDesktop"
 			[ -n "$PREFIX" ] || PREFIX="$HOME/.local/share/exDesktop/app"
 			;;
 		Darwin)
+			REPO="metawka/exDesktop"
 			WORKFLOW="macos-build.yml"
 			ASSET_TAIL=".zip"
 			if [ "$ARCH" = "arm64" ] || [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = "1" ]; then
@@ -842,6 +927,8 @@ detect_system() {
 			fail "unsupported system $OS, use install.ps1 on Windows" "система $OS не поддерживается, для Windows предназначен install.ps1"
 			;;
 	esac
+	API="https://api.github.com/repos/$REPO"
+	DOWNLOADS="https://github.com/$REPO/releases/download/"
 	case "$PREFIX" in
 		/*) ;;
 		*) PREFIX="$(pwd)/$PREFIX" ;;
@@ -852,7 +939,15 @@ detect_system() {
 		fail "$PREFIX contains other files, choose another folder" "в папке $PREFIX есть другие файлы, выберите другую папку"
 	fi
 	INSTALLED=""
-	if [ -e "$PREFIX/exDesktop-bin" ] || [ -d "$PREFIX/exDesktop.app" ]; then
+	if [ "$OS" = Linux ] && [ "$LIST_ONLY" = 0 ]; then
+		if [ "$(realpath -m "$PREFIX")" = /opt/exdesktop ] || pacman_install; then
+			fail "use pacman to update this package" "обновите пакет через pacman"
+		fi
+		if [ -e "$PREFIX/exDesktop-bin" ]; then
+			[ -f "$PREFIX/.exdesktop-version" ] || fail "unknown installed version, choose a new --prefix" "неизвестная версия, выберите другой --prefix"
+			INSTALLED="$(cat "$PREFIX/.exdesktop-version")"
+		fi
+	elif [ -d "$PREFIX/exDesktop.app" ]; then
 		[ ! -r "$DATA_DIR/exd_version" ] || INSTALLED="$(head -n 1 "$DATA_DIR/exd_version")"
 	fi
 	command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || fail "curl or wget is required" "нужен curl или wget"
@@ -941,6 +1036,18 @@ main() {
 	fi
 	if [ "$INTERACTIVE" = 1 ]; then run_menu; else pick_automatically; fi
 
+	if [ "$OS" = Linux ]; then
+		if is_downgrade; then fail "older than saved data" "версия старше сохранённых данных"; fi
+		if [ -e "$PREFIX/exDesktop-bin" ]; then
+			python3 -I - "$INSTALLED" "$VERSION" <<'PYTHON' || fail "a newer version is required" "нужна более новая версия"
+import re, sys
+old, new = sys.argv[1:]
+if not re.fullmatch(r"[1-9][0-9]{0,2}(?:\.(?:0|[1-9][0-9]{0,2})){3}", old):
+    sys.exit(1)
+sys.exit(0 if tuple(map(int, old.split("."))) < tuple(map(int, new.split("."))) else 1)
+PYTHON
+		fi
+	fi
 	case "$URL" in
 		"$DOWNLOADS"*) ;;
 		*) fail "unexpected download address" "неожиданный адрес загрузки" ;;
