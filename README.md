@@ -15,8 +15,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/metawka/exDesktop/releases/latest"><img src="https://img.shields.io/github/v/release/metawka/exDesktop?label=%D0%92%D0%B5%D1%80%D1%81%D0%B8%D1%8F&color=ee6b54" alt="Версия"></a>
-  <a href="https://github.com/metawka/exDesktop/releases"><img src="https://img.shields.io/github/downloads/metawka/exDesktop/total?label=%D0%97%D0%B0%D0%B3%D1%80%D1%83%D0%B7%D0%BA%D0%B8&color=ee6b54" alt="Загрузки"></a>
+  <a href="https://github.com/Adiker/exDesktop/releases/latest"><img src="https://img.shields.io/github/v/release/Adiker/exDesktop?label=%D0%92%D0%B5%D1%80%D1%81%D0%B8%D1%8F&color=ee6b54" alt="Версия"></a>
+  <a href="https://github.com/Adiker/exDesktop/releases"><img src="https://img.shields.io/github/downloads/Adiker/exDesktop/total?label=%D0%97%D0%B0%D0%B3%D1%80%D1%83%D0%B7%D0%BA%D0%B8&color=ee6b54" alt="Загрузки"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/Лицензия-GPL--3.0-ee6b54" alt="Лицензия"></a>
   <br>
   <a href="https://t.me/exDesktop"><img src="https://img.shields.io/badge/Канал-@exDesktop-2aabee?logo=telegram&logoColor=white" alt="Канал"></a>
@@ -145,6 +145,8 @@
 
 ## Установить exDesktop
 
+**Linux x86_64** — [Обновление форка для Wayland и переход со старых версий (EN/PL)](docs/linux-updates.md). Для установки нужны curl и Python 3.
+
 | Система | Файл |
 |:--|:--|
 | Windows | установщик `exDesktop-setup-x64.*.exe`, портативная версия `exDesktop-portable-x64.*.zip` или `установка через терминал №2` ниже |
@@ -152,12 +154,12 @@
 | Linux (альтернативный) | `exDesktop-linux-x64.*.tar.gz`, запуск файла `exDesktop` из архива |
 | macOS (альтернативный) | `exDesktop-macos-arm64.*.dmg` или `.zip` для Apple Silicon |
 ```bash
-curl -fsSL https://raw.githubusercontent.com/metawka/exDesktop/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Adiker/exDesktop/main/install.sh | sh
 ```
 ```powershell
 irm https://raw.githubusercontent.com/metawka/exDesktop/main/install.ps1 | iex
 ```
-Все файлы доступны на [странице релизов](https://github.com/metawka/exDesktop/releases/latest).
+[Сборки форка для Linux](https://github.com/Adiker/exDesktop/releases) · [Windows и macOS](https://github.com/metawka/exDesktop/releases/latest)
 
 
 ## Сборка из исходного кода

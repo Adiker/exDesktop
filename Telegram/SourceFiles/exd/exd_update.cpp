@@ -1,4 +1,9 @@
 #include "exd/exd_update.h"
+#include "exd/exd_update_file.h"
+#ifdef Q_OS_LINUX
+#include "exd/exd_linux_release.h"
+#include <QtCore/QStandardPaths>
+#endif
 #include "core/application.h"
 #include "exd/exd_config.h"
 #include <QtCore/QCoreApplication>
@@ -7,7 +12,7 @@
 #include <QtCore/QJsonArray>
 #include <QtCore/QProcess>
 #include <QtCore/QStorageInfo>
-#include <QtCore/QCryptographicHash>
+#include <QtCore/QPointer>
 #include <QtCore/QUuid>
 #include <QtCore/QSysInfo>
 #include <QtCore/QFileInfo>
@@ -24,6 +29,15 @@
 #include <QtNetwork/QNetworkRequest>
 
 namespace Exd::Update {
+
+QString ReleasesUrl() {
+#ifdef Q_OS_LINUX
+	return LinuxRelease::Page;
+#else
+	return u"https://github.com/metawka/exDesktop/releases"_q;
+#endif
+}
+
 namespace {
 
 constexpr auto kExdBase = AppVersionStr;
@@ -34,15 +48,13 @@ constexpr auto kCheckInterval = 6 * 60 * 60 * crl::time(1000);
 constexpr auto kFirstCheckDelay = 10 * crl::time(1000);
 
 struct State {
+	quint64 checkId = 0;
 	QNetworkAccessManager *manager = nullptr;
 	rpl::variable<bool> available = false;
 	QString version;
 	QString url;
-	QString assetUrl;
-	QString assetName;
-	QString assetDigest;
-	qint64 assetSize = 0;
-	QString downloaded;
+	DownloadCache cache;
+	QPointer<QNetworkReply> downloadReply;
 	QString notes;
 	QDateTime published;
 	bool prerelease = false;
@@ -110,7 +122,9 @@ enum class Kind {
 #elif defined Q_OS_MAC
 	return Kind::Mac;
 #elif defined Q_OS_LINUX
-	return Kind::Linux;
+	return (QSysInfo::buildCpuArchitecture() == u"x86_64"_q)
+		? Kind::Linux
+		: Kind::None;
 #else
 	return Kind::None;
 #endif
@@ -175,33 +189,44 @@ enum class Kind {
 }
 
 [[nodiscard]] bool Installable() {
+#ifdef Q_OS_LINUX
+	const auto &state = Instance();
+	if (!state.newer
+		|| (state.prerelease && !Exd::Bool(u"exd_update_beta"_q))
+		|| !LinuxRelease::Portable(TargetPath(), QCoreApplication::applicationFilePath())) {
+		return false;
+	}
+#endif
 	return (CurrentKind() != Kind::None)
-		&& !Instance().assetUrl.isEmpty()
+		&& !Instance().cache.file.url.isEmpty()
 		&& Writable();
 }
 
-[[nodiscard]] QString FileDigest(const QString &path) {
-	auto file = QFile(path);
-	if (!file.open(QIODevice::ReadOnly)) {
-		return QString();
+void SelectFile(const UpdateFile &file) {
+	auto &state = Instance();
+	if (state.cache.select(file)) {
+		state.installAfterDownload = false;
+		state.downloading = false;
+		if (const auto reply = state.downloadReply.data()) {
+			state.downloadReply.clear();
+			reply->abort();
+		}
+		state.progress = -1.;
 	}
-	auto hash = QCryptographicHash(QCryptographicHash::Sha256);
-	if (!hash.addData(&file)) {
-		return QString();
-	}
-	return QString::fromLatin1(hash.result().toHex());
 }
 
 void Verify(const QString &path, Fn<void(bool)> done) {
-	const auto digest = Instance().assetDigest;
-	if (digest.isEmpty()) {
-		done(false);
-		return;
-	}
+	const auto &cache = Instance().cache;
+	const auto file = cache.file;
+	const auto revision = cache.revision;
 	crl::async([=] {
-		const auto ok = (FileDigest(path) == digest);
+		const auto ok = file.verify(path);
 		crl::on_main([=] {
-			done(ok);
+			if (!Instance().cache.current(revision)) {
+				QFile::remove(path);
+				return;
+			}
+			done(ok && Installable());
 		});
 	});
 }
@@ -230,7 +255,12 @@ constexpr auto kSpaceFactor = 6;
 constexpr auto kCleanAge = 15 * 60;
 
 [[nodiscard]] QString UpdatesFolder() {
+#ifdef Q_OS_LINUX
+	return QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+		+ u"/exDesktop/update"_q;
+#else
 	return QDir::tempPath() + u"/exDesktop/update"_q;
+#endif
 }
 
 void CleanUpdates(const QString &keep = QString()) {
@@ -315,9 +345,6 @@ void AddAttempt(const QString &version) {
 	}
 	case Kind::Linux: {
 		const auto wrapper = target + u"/exDesktop"_q;
-		const auto launch = QFile::exists(wrapper)
-			? wrapper
-			: QCoreApplication::applicationFilePath();
 		const auto script = folder + u"/update.sh"_q;
 		const auto text = QStringList{
 			u"while kill -0 "_q + pid + u" 2>/dev/null; do sleep 1; done"_q,
@@ -325,11 +352,12 @@ void AddAttempt(const QString &version) {
 			u"mkdir -p \"$STAGE\" || exit 1"_q,
 			u"tar -xzf "_q + Quoted(archive, true)
 				+ u" -C \"$STAGE\" || exit 1"_q,
-			u"SRC=\"$STAGE\""_q,
-			u"set -- \"$STAGE\"/*"_q,
-			u"if [ $# -eq 1 ] && [ -d \"$1\" ]; then SRC=\"$1\"; fi"_q,
+			u"SRC=\"$STAGE/exDesktop\""_q,
+			u"test -x \"$SRC/exDesktop\" && test -x \"$SRC/exDesktop-bin\" || exit 1"_q,
+			u"echo "_q + Quoted(Instance().version.mid(1), true)
+				+ u" > \"$SRC/.exdesktop-version\" || exit 1"_q,
 			u"cp -Rf \"$SRC\"/. "_q + Quoted(target, true) + u"/ || exit 1"_q,
-			u"nohup "_q + Quoted(launch, true)
+			u"nohup "_q + Quoted(wrapper, true)
 				+ u" >/dev/null 2>&1 &"_q,
 		}.join('\n') + '\n';
 		return WriteScript(script, text)
@@ -365,10 +393,13 @@ void AddAttempt(const QString &version) {
 }
 
 void RunInstaller(const QString &path) {
+	Instance().downloading = true;
 	Verify(path, [=](bool ok) {
+		Instance().downloading = false;
+		Instance().installAfterDownload = false;
 		if (!ok) {
 			QFile::remove(path);
-			Instance().downloaded = QString();
+			Instance().cache.path = QString();
 			Instance().progress = -1.;
 			return;
 		}
@@ -394,18 +425,38 @@ void Download(bool install) {
 		return;
 	}
 	state.installAfterDownload = state.installAfterDownload || install;
-	if (!state.downloaded.isEmpty() && QFile::exists(state.downloaded)) {
-		if (state.installAfterDownload) {
-			RunInstaller(state.downloaded);
-		}
+	if (state.downloading) {
 		return;
-	} else if (state.downloading) {
+	}
+	const auto revision = state.cache.revision;
+	const auto verified = [=](const QString &path) {
+		Verify(path, [=](bool ok) {
+			auto &state = Instance();
+			state.downloading = false;
+			if (!ok) {
+				state.cache.path.clear();
+				state.installAfterDownload = false;
+				state.progress = -1.;
+				QFile::remove(path);
+				return;
+			}
+			state.cache.path = path;
+			state.progress = 1.;
+			if (state.installAfterDownload && state.cache.current(revision)) {
+				RunInstaller(path);
+			}
+		});
+	};
+	if (!state.cache.path.isEmpty() && QFile::exists(state.cache.path)) {
+		state.downloading = true;
+		verified(state.cache.path);
 		return;
 	}
 	CleanUpdates();
-	const auto storage = QStorageInfo(QDir::tempPath());
+	QDir().mkpath(UpdatesFolder());
+	const auto storage = QStorageInfo(UpdatesFolder());
 	if (storage.isValid()
-		&& storage.bytesAvailable() < kSpaceFactor * state.assetSize) {
+		&& storage.bytesAvailable() < kSpaceFactor * state.cache.file.size) {
 		state.progress = -1.;
 		return;
 	}
@@ -413,7 +464,7 @@ void Download(bool install) {
 		+ '/'
 		+ QUuid::createUuid().toString(QUuid::WithoutBraces);
 	QDir().mkpath(folder);
-	const auto path = folder + '/' + state.assetName;
+	const auto path = folder + '/' + state.cache.file.name;
 	const auto file = std::make_shared<QFile>(path);
 	if (!file->open(QIODevice::WriteOnly)) {
 		state.progress = -1.;
@@ -424,19 +475,35 @@ void Download(bool install) {
 	if (!state.manager) {
 		state.manager = new QNetworkAccessManager(qApp);
 	}
-	auto request = QNetworkRequest(QUrl(state.assetUrl));
+	auto request = QNetworkRequest(QUrl(state.cache.file.url));
 	request.setRawHeader("User-Agent", "exDesktop");
-	request.setAttribute(
-		QNetworkRequest::RedirectPolicyAttribute,
+#ifdef Q_OS_LINUX
+	request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+		QNetworkRequest::UserVerifiedRedirectPolicy);
+	request.setMaximumRedirectsAllowed(1);
+	request.setTransferTimeout(60000);
+#else
+	request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
 		QNetworkRequest::NoLessSafeRedirectPolicy);
+#endif
 	const auto reply = state.manager->get(request);
+	state.downloadReply = reply;
+#ifdef Q_OS_LINUX
+	QObject::connect(reply, &QNetworkReply::redirected, [=](const QUrl &url) {
+		if (LinuxRelease::AssetRedirect(url)) {
+			reply->redirectAllowed();
+		} else {
+			reply->abort();
+		}
+	});
+#endif
 	QObject::connect(reply, &QNetworkReply::readyRead, [=] {
 		file->write(reply->readAll());
 	});
 	QObject::connect(reply, &QNetworkReply::downloadProgress, [=](
 			qint64 received,
 			qint64 total) {
-		if (total > 0) {
+		if (total > 0 && Instance().cache.current(revision)) {
 			Instance().progress = std::clamp(
 				float64(received) / float64(total),
 				0.,
@@ -445,29 +512,28 @@ void Download(bool install) {
 	});
 	QObject::connect(reply, &QNetworkReply::finished, [=] {
 		reply->deleteLater();
+		auto &state = Instance();
+		if (!state.cache.current(revision)) {
+			file->close();
+			QFile::remove(path);
+			return;
+		}
 		file->write(reply->readAll());
 		file->close();
-		auto &state = Instance();
-		if (reply->error() != QNetworkReply::NoError) {
+		state.downloadReply.clear();
+		auto ok = (reply->error() == QNetworkReply::NoError);
+#ifdef Q_OS_LINUX
+		ok = ok && (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200)
+			&& (file->size() == state.cache.file.size);
+#endif
+		if (!ok) {
 			state.downloading = false;
+			state.installAfterDownload = false;
 			state.progress = -1.;
 			QFile::remove(path);
 			return;
 		}
-		Verify(path, [=](bool ok) {
-			auto &state = Instance();
-			state.downloading = false;
-			if (!ok) {
-				state.progress = -1.;
-				QFile::remove(path);
-				return;
-			}
-			state.downloaded = path;
-			state.progress = 1.;
-			if (state.installAfterDownload) {
-				RunInstaller(path);
-			}
-		});
+		verified(path);
 	});
 }
 
@@ -480,10 +546,6 @@ void Apply(const QJsonObject &object, Fn<void(CheckResult)> done) {
 		return;
 	}
 	auto &state = Instance();
-	if (state.version != tag) {
-		state.downloaded = QString();
-		state.progress = -1.;
-	}
 	state.version = tag;
 	state.notes = object.value(u"body"_q).toString();
 	state.published = QDateTime::fromString(
@@ -491,14 +553,10 @@ void Apply(const QJsonObject &object, Fn<void(CheckResult)> done) {
 		Qt::ISODate).toLocalTime();
 	state.prerelease = object.value(u"prerelease"_q).toBool();
 	const auto page = object.value(u"html_url"_q).toString();
-	state.url = page.startsWith(
-		u"https://github.com/metawka/exDesktop/"_q)
+	state.url = page.startsWith(ReleasesUrl() + '/')
 		? page
 		: QString();
-	state.assetUrl = QString();
-	state.assetName = QString();
-	state.assetDigest = QString();
-	state.assetSize = 0;
+	auto file = UpdateFile();
 	for (const auto &asset : object.value(u"assets"_q).toArray()) {
 		const auto info = asset.toObject();
 		const auto name = info.value(u"name"_q).toString();
@@ -507,16 +565,19 @@ void Apply(const QJsonObject &object, Fn<void(CheckResult)> done) {
 		if (AssetMatches(name)
 			&& !name.contains('/')
 			&& !name.contains('\\')
-			&& url.startsWith(
-				u"https://github.com/metawka/exDesktop/releases/download/"_q)
+			&& url.startsWith(ReleasesUrl() + u"/download/"_q)
 			&& digest.startsWith(u"sha256:"_q)) {
-			state.assetName = name;
-			state.assetUrl = url;
-			state.assetDigest = digest.mid(7).toLower();
-			state.assetSize = info.value(u"size"_q).toInteger();
+			file = {
+				.tag = tag,
+				.url = url,
+				.name = name,
+				.digest = digest.mid(7).toLower(),
+				.size = info.value(u"size"_q).toInteger(),
+			};
 			break;
 		}
 	}
+	SelectFile(file);
 	state.newer = (Parse(tag) > Current());
 	state.available = state.newer
 		&& (Exd::String(u"exd_update_skip"_q) != tag);
@@ -531,6 +592,53 @@ void Apply(const QJsonObject &object, Fn<void(CheckResult)> done) {
 	}
 }
 
+#ifdef Q_OS_LINUX
+void Check(Fn<void(CheckResult)> done = nullptr) {
+	auto &state = Instance();
+	if (!state.manager) {
+		state.manager = new QNetworkAccessManager(qApp);
+	}
+	const auto id = ++state.checkId;
+	const auto beta = Exd::Bool(u"exd_update_beta"_q);
+	auto request = QNetworkRequest(QUrl(LinuxRelease::Api));
+	request.setRawHeader("Accept", "application/vnd.github+json");
+	request.setRawHeader("User-Agent", "exDesktop");
+	request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+		QNetworkRequest::ManualRedirectPolicy);
+	request.setTransferTimeout(10000);
+	const auto reply = state.manager->get(request);
+	QObject::connect(reply, &QNetworkReply::finished, [=] {
+		reply->deleteLater();
+		auto &state = Instance();
+		if (id != state.checkId) {
+			if (done) {
+				done(CheckResult::Failed);
+			}
+			return;
+		}
+		const auto release = (reply->error() == QNetworkReply::NoError
+				&& CurrentKind() == Kind::Linux
+				&& beta == Exd::Bool(u"exd_update_beta"_q))
+			? LinuxRelease::Select(
+				reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(),
+				reply->readAll(),
+				beta,
+				LinuxRelease::Packaged(TargetPath()))
+			: QJsonObject();
+		if (release.isEmpty()) {
+			state.newer = false;
+			SelectFile({});
+			state.prerelease = false;
+			state.published = {};
+			state.url.clear();
+			state.version.clear();
+			state.notes.clear();
+			state.available = false;
+		}
+		Apply(release, done);
+	});
+}
+#else
 void CheckApi(Fn<void(CheckResult)> done) {
 	auto &state = Instance();
 	if (!state.manager) {
@@ -597,6 +705,8 @@ void Check(Fn<void(CheckResult)> done = nullptr) {
 	});
 }
 
+#endif // Q_OS_LINUX
+
 } // namespace
 
 void Start() {
@@ -650,14 +760,15 @@ void Install() {
 
 Release LatestRelease() {
 	const auto &state = Instance();
+	const auto installable = Installable();
 	return {
 		.version = state.version,
 		.notes = state.notes,
 		.published = state.published,
 		.prerelease = state.prerelease,
 		.newer = state.newer,
-		.installable = Installable(),
-		.size = state.assetSize,
+		.installable = installable,
+		.size = (CurrentKind() == Kind::Linux && !installable) ? 0 : state.cache.file.size,
 	};
 }
 
@@ -672,13 +783,13 @@ void Skip() {
 }
 
 void OpenAllReleases() {
-	UrlClickHandler::Open(u"https://github.com/metawka/exDesktop/releases"_q);
+	UrlClickHandler::Open(ReleasesUrl());
 }
 
 void OpenRelease() {
 	const auto &url = Instance().url;
 	UrlClickHandler::Open(url.isEmpty()
-		? u"https://github.com/metawka/exDesktop/releases/latest"_q
+		? ReleasesUrl() + u"/latest"_q
 		: url);
 }
 

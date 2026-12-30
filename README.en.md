@@ -15,8 +15,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/metawka/exDesktop/releases/latest"><img src="https://img.shields.io/github/v/release/metawka/exDesktop?label=Release&color=ee6b54" alt="Release"></a>
-  <a href="https://github.com/metawka/exDesktop/releases"><img src="https://img.shields.io/github/downloads/metawka/exDesktop/total?label=Downloads&color=ee6b54" alt="Downloads"></a>
+  <a href="https://github.com/Adiker/exDesktop/releases/latest"><img src="https://img.shields.io/github/v/release/Adiker/exDesktop?label=Release&color=ee6b54" alt="Release"></a>
+  <a href="https://github.com/Adiker/exDesktop/releases"><img src="https://img.shields.io/github/downloads/Adiker/exDesktop/total?label=Downloads&color=ee6b54" alt="Downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-ee6b54" alt="License"></a>
   <br>
   <a href="https://t.me/exDesktop"><img src="https://img.shields.io/badge/Channel-@exDesktop-2aabee?logo=telegram&logoColor=white" alt="Channel"></a>
@@ -145,6 +145,8 @@
 
 ## Install exDesktop
 
+**Linux x86_64** — [Wayland fork updates and migration from older builds (EN/PL)](docs/linux-updates.md). The installer requires curl and Python 3.
+
 | System | File |
 |:--|:--|
 | Windows | installer `exDesktop-setup-x64.*.exe` or portable `exDesktop-portable-x64.*.zip` |
@@ -160,10 +162,10 @@ irm https://raw.githubusercontent.com/metawka/exDesktop/main/install.ps1 | iex
 
 **Linux / macOS**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/metawka/exDesktop/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Adiker/exDesktop/main/install.sh | sh
 ```
 
-The installation menu offers stable and pre-release versions, build statuses and a choice of components.
+On Linux the menu lists verified stable builds. Use `--pre` to include prereleases.
 
 <details>
 <summary><b>Install without the menu</b></summary>
@@ -171,7 +173,7 @@ The installation menu offers stable and pre-release versions, build statuses and
 | Windows | Linux / macOS | Purpose |
 |:--|:--|:--|
 | `-Yes` | `--yes` | latest stable version |
-| `-Version 7.5.1.1` | `--version=7.5.1.1` | given version |
+| `-Version 7.5.1.1` | `--version=VERSION` | given version |
 | `-Pre` | `--pre` | include pre-releases |
 | `-List` | `--list` | versions and statuses |
 | `-Dir "D:\exDesktop"` | `--prefix=/opt/exDesktop` | installation folder |
@@ -181,12 +183,12 @@ The installation menu offers stable and pre-release versions, build statuses and
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/metawka/exDesktop/main/install.ps1))) -Yes
 ```
 ```bash
-curl -fsSL https://raw.githubusercontent.com/metawka/exDesktop/main/install.sh | sh -s -- --yes
+curl -fsSL https://raw.githubusercontent.com/Adiker/exDesktop/main/install.sh | sh -s -- --yes
 ```
 
 </details>
 
-All files are available on the [releases page](https://github.com/metawka/exDesktop/releases/latest).
+[Linux fork releases](https://github.com/Adiker/exDesktop/releases) · [Windows and macOS upstream](https://github.com/metawka/exDesktop/releases/latest)
 
 
 ## Building
