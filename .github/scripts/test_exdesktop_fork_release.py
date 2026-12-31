@@ -82,6 +82,68 @@ class ForkReleaseTests(unittest.TestCase):
             sync.assert_not_called()
             fetch.assert_called_once_with(release.sync.UPSTREAM_GIT, self.tag, "refs/sync/upstream-tag")
 
+    def test_sync_without_channel_cannot_plan_first_release(self):
+        upstream = {"tag_name": release.CHANNEL_TAG, "id": 123, "draft": False,
+                    "published_at": "2026-12-23T00:00:00Z"}
+        with patch.object(release.sync, "github_releases", side_effect=[[upstream], []]), \
+                patch.object(release.sync, "fetch_tag", return_value=("tag", "upstream")), \
+                patch.object(release.sync, "refresh_base", return_value="sync-only"), \
+                patch.object(release.sync, "is_ancestor", return_value=False) as ancestry, \
+                patch.object(release.sync, "ensure_synced") as integrate:
+            with self.assertRaisesRegex(ValueError, "update channel"):
+                release.prepare(release.CHANNEL_TAG, dry_run=False)
+            ancestry.assert_called_once_with(release.CHANNEL_SOURCE, "sync-only")
+            integrate.assert_not_called()
+
+    def test_reverted_update_code_fails_even_with_correct_ancestry(self):
+        with patch.object(release.sync, "is_ancestor", return_value=True), \
+                patch.object(release.sync, "output", side_effect=["", "install.sh"]):
+            release.check_channel(release.CHANNEL_TAG, "integrated")
+            with self.assertRaisesRegex(ValueError, "update channel"):
+                release.check_channel(release.CHANNEL_TAG, "reverted")
+
+    def test_bad_existing_publication_is_reported_without_replacing_it(self):
+        upstream = {"tag_name": release.CHANNEL_TAG, "id": 123, "draft": False,
+                    "published_at": "2026-12-23T00:00:00Z"}
+        existing = dict(upstream, body=release.marker(upstream, self.source))
+        with patch.object(release.sync, "github_releases", side_effect=[[upstream], [existing]]), \
+                patch.object(release.sync, "remote_ref", return_value=self.source), \
+                patch.object(release.sync, "is_ancestor", return_value=False), \
+                patch.object(release, "api") as api:
+            with self.assertRaisesRegex(ValueError, "update channel"):
+                release.prepare(release.CHANNEL_TAG, dry_run=False)
+            api.assert_not_called()
+
+    def test_main_advance_blocks_publication_before_any_writes(self):
+        commit = "c" * 40
+        with patch.object(release.sync, "github_releases", return_value=[]), \
+                patch.object(release.sync, "release_plan", return_value=[{}]), \
+                patch.object(release.sync, "fetch_tag", return_value=("tag", commit)), \
+                patch.object(release.sync, "refresh_base", return_value="d" * 40), \
+                patch.object(release, "api") as api:
+            with self.assertRaisesRegex(ValueError, "main changed"):
+                release.publish(self.tag, self.source, commit, self.directory)
+            api.assert_not_called()
+
+    def test_main_advance_during_upload_keeps_release_private(self):
+        commit = "c" * 40
+        upstream = {"id": 123, "prerelease": False}
+        uploaded = [{"name": p.name, "digest": release.sync.sha256(p)}
+                    for p in self.directory.iterdir()]
+        with patch.object(release.sync, "github_releases", return_value=[]), \
+                patch.object(release.sync, "release_plan", return_value=[upstream]), \
+                patch.object(release.sync, "fetch_tag", return_value=("tag", commit)), \
+                patch.object(release.sync, "refresh_base", side_effect=[self.source, "d" * 40]), \
+                patch.object(release.sync, "is_ancestor", return_value=True), \
+                patch.object(release, "has_fixed_tree", return_value=True), \
+                patch.object(release.sync, "remote_ref", return_value=""), \
+                patch.object(release.sync, "release_assets", return_value=uploaded), \
+                patch.object(release, "api", return_value={"id": 12}) as api:
+            with self.assertRaisesRegex(ValueError, "main changed"):
+                release.publish(self.tag, self.source, commit, self.directory)
+            api.assert_called_once()
+            self.assertIn("draft=true", api.call_args.args)
+
     def test_publisher_does_not_touch_release_if_artifact_is_wrong(self):
         with patch.object(release, "api") as api, self.assertRaisesRegex(ValueError, "provenance"):
             release.publish(self.tag, "b" * 40, "c" * 40, self.directory)

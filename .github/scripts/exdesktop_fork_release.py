@@ -12,6 +12,9 @@ import tarfile
 import exdesktop_sync as sync
 
 FIXED_LIB_UI = "4aebbe161dcfbe9480a5ff1ec4fbd9424e7a1938"
+# The first release with the new update channel must include both stacked PRs.
+CHANNEL_TAG = "v7.5.4.1"
+CHANNEL_SOURCE = "8ecbb498e6e4a537e2f22e0ccb6cc92b371f812d"
 LEGACY_TAG = "v7.5.1.3"
 LEGACY_ASSET_SHA = "sha256:acf92cdfebfd7dfd8a696c0bec93ef303514ee47f7acafe111eb14765680be3c"
 VERSION_TAG = re.compile(r"v[0-9]+(?:\.[0-9]+)+(?:[-.][A-Za-z0-9]+)*\Z")
@@ -39,6 +42,20 @@ def has_fixed_tree(source):
     return entry == f"160000 commit {FIXED_LIB_UI}\tTelegram/lib_ui"
 
 
+def check_channel(tag, source):
+    if tag != CHANNEL_TAG:
+        return
+    if not sync.is_ancestor(CHANNEL_SOURCE, source) or sync.output(
+            "git", "diff", "--name-only", CHANNEL_SOURCE, source, "--",
+            "Telegram", "cmake", "lib", "CMakeLists.txt", ".gitmodules", "install.sh"):
+        raise ValueError(f"{tag}: expected the reviewed Linux update channel and its build inputs")
+
+
+def check_current(source):
+    if sync.refresh_base() != source:
+        raise ValueError("main changed since the build was planned; refusing to publish stale binaries")
+
+
 def prepare(requested, dry_run):
     if requested:
         paths(requested)
@@ -49,12 +66,19 @@ def prepare(requested, dry_run):
         paths(tag)
         existing = done.get(tag)
         if existing and not existing["draft"] and f"<!-- exdesktop-fork-linux:{upstream['id']}:" in (existing.get("body") or ""):
+            if tag == CHANNEL_TAG:
+                # Never silently accept a publication from just the sync PR.
+                source = sync.remote_ref(sync.FORK_GIT, f"refs/tags/{tag}")
+                if not SHA.fullmatch(source) or marker(upstream, source) not in existing["body"]:
+                    raise ValueError(f"{tag}: published source differs from the fork tag")
+                check_channel(tag, source)
             print(f"{tag}: fork build already published.")
             continue
         if existing and tag != LEGACY_TAG and not existing["draft"]:
             raise ValueError(f"{tag}: unrelated public release; refusing to replace it")
         tag_object, commit = sync.fetch_tag(sync.UPSTREAM_GIT, tag, "refs/sync/upstream-tag")
         base = sync.refresh_base()
+        check_channel(tag, "HEAD" if dry_run else base)
         if not has_fixed_tree("HEAD" if dry_run else base):
             raise ValueError("main no longer pins the reviewed Wayland scroll fix")
         # A manual conflict-resolution PR already contains the upstream tag.
@@ -69,6 +93,7 @@ def prepare(requested, dry_run):
             # Match the real prepare job: only the first pending release is
             # processed per invocation; later releases need their own plan.
             return
+        check_channel(tag, integration)
         if not has_fixed_tree(integration):
             raise ValueError("upstream synchronization displaced the reviewed Wayland scroll fix")
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as file:
@@ -123,8 +148,9 @@ def publish(tag, source, upstream_commit, directory):
     archive, digest = inspect_artifact(directory, tag, source)
     upstream, = sync.release_plan(sync.github_releases(sync.UPSTREAM), tag)
     _, commit = sync.fetch_tag(sync.UPSTREAM_GIT, tag, "refs/sync/upstream-tag")
-    main = sync.refresh_base()
-    if commit != upstream_commit or not sync.is_ancestor(commit, source) or not sync.is_ancestor(source, main) or not has_fixed_tree(source):
+    check_current(source)
+    check_channel(tag, source)
+    if commit != upstream_commit or not sync.is_ancestor(commit, source) or not has_fixed_tree(source):
         raise ValueError("Source, tag or reviewed submodule changed since the build was planned")
     releases = [r for r in sync.github_releases(sync.FORK) if r["tag_name"] == tag]
     if len(releases) > 1:
@@ -191,6 +217,8 @@ def publish(tag, source, upstream_commit, directory):
         note += "The existing tag was not moved. Windows/macOS assets and the renamed Linux rollback archive are unchanged upstream mirrors.\n\n"
     note += f"{mark}\n"
     latest = "false" if upstream["prerelease"] else "legacy"
+    # Uploading a large draft can take minutes. Recheck before making it public.
+    check_current(source)
     api("--method", "PATCH", f"repos/{sync.FORK}/releases/{release_id}",
         "-f", f"name=exDesktop {tag} (Linux fork build)", "-f", f"body={note}",
         "-F", "draft=false", "-F", f"prerelease={str(upstream['prerelease']).lower()}",

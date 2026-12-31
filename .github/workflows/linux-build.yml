@@ -8,11 +8,15 @@ on:
       source:
         required: true
         type: string
+      test_only:
+        description: Use test credentials and keep the package on the runner
+        type: boolean
+        default: false
     secrets:
       TDESKTOP_API_ID:
-        required: true
+        required: false
       TDESKTOP_API_HASH:
-        required: true
+        required: false
 
 permissions:
   contents: read
@@ -25,6 +29,7 @@ jobs:
 
     env:
       IMAGE_TAG: exdesktop:centos_env
+      TEST_ONLY: ${{ inputs.test_only }}
 
     steps:
       - name: Clone
@@ -42,7 +47,10 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$BUILD_SOURCE"
           test "$(git -C Telegram/lib_ui rev-parse HEAD)" = 4aebbe161dcfbe9480a5ff1ec4fbd9424e7a1938
-          if [[ ! "$API_ID" =~ ^[0-9]+$ || ! "$API_HASH" =~ ^[a-fA-F0-9]{32}$ ]]; then
+          if [[ "$TEST_ONLY" == true ]]; then
+            test "$GITHUB_EVENT_NAME" = pull_request
+            test -z "$API_ID$API_HASH"
+          elif [[ ! "$API_ID" =~ ^[0-9]+$ || ! "$API_HASH" =~ ^[a-fA-F0-9]{32}$ ]]; then
             echo "::error::Set the Telegram application ID and hash in repository Actions secrets."
             exit 1
           fi
@@ -51,9 +59,15 @@ jobs:
         run: |
           python3 -m pip install --user --disable-pip-version-check poetry==2.1.3
           cd Telegram/build/docker/centos_env
-          python3 -m poetry install
+          python3 -m poetry check --lock
+          python3 -m poetry install --no-interaction
           DOCKERFILE=$(DEBUG='' LTO='' python3 -m poetry run gen_dockerfile)
-          echo "$DOCKERFILE" > Dockerfile
+          test -n "$DOCKERFILE"
+          printf '%s\n' "$DOCKERFILE" > Dockerfile
+          if grep -nE '\{[%{#]|[%}#]\}' Dockerfile; then
+            echo "::error::Unrendered template syntax in the Rocky Linux Dockerfile"
+            exit 1
+          fi
           rm -rf __pycache__
 
       - name: Free disk space
@@ -72,6 +86,8 @@ jobs:
           restore-keys: ${{ runner.os }}-libs-
 
       - name: Libraries
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: ${{ !inputs.test_only }}
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: Telegram/build/docker/centos_env
@@ -86,6 +102,7 @@ jobs:
           mv ${{ runner.temp }}/.buildx-cache-new ${{ runner.temp }}/.buildx-cache
 
       - name: Compiler cache
+        if: ${{ !inputs.test_only }}
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/ccache
@@ -97,7 +114,7 @@ jobs:
           API_ID: ${{ secrets.TDESKTOP_API_ID }}
           API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
         run: |
-          if [ -z "$API_ID" ] || [ -z "$API_HASH" ]; then
+          if [[ "$TEST_ONLY" != true && ( -z "$API_ID" || -z "$API_HASH" ) ]]; then
             echo "TDESKTOP_API_ID or TDESKTOP_API_HASH secret is not set"
             exit 1
           fi
@@ -109,12 +126,17 @@ jobs:
             -e CCACHE_DIR=/var/cache/ccache \
             -e CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime \
             -e CONFIG=Release \
-            -e API_ID -e API_HASH \
+            -e API_ID -e API_HASH -e TEST_ONLY \
             "$IMAGE_TAG" \
-            bash -c '/usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
+            bash -euo pipefail -c '
+              if [[ "$TEST_ONLY" == true ]]; then
+                credentials=(-D TDESKTOP_API_TEST=ON)
+              else
+                credentials=(-D TDESKTOP_API_ID="$API_ID" -D TDESKTOP_API_HASH="$API_HASH")
+              fi
+              /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
               -D CMAKE_CONFIGURATION_TYPES=Release \
-              -D TDESKTOP_API_ID="$API_ID" \
-              -D TDESKTOP_API_HASH="$API_HASH" \
+              "${credentials[@]}" \
               -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON \
               -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON \
               -D Python3_EXECUTABLE=/usr/bin/python3.11'
@@ -206,7 +228,22 @@ jobs:
           printf 'repo=%s\nsource=%s\nlib_ui=%s\ntag=%s\n' \
             "$GITHUB_REPOSITORY" "$BUILD_SOURCE" "$(git -C ../Telegram/lib_ui rev-parse HEAD)" "$TAG_INPUT" > BUILDINFO
 
+      - name: Check the private test build without publishing
+        if: inputs.test_only
+        env:
+          BUILD_SOURCE: ${{ inputs.source }}
+          TAG_INPUT: ${{ inputs.tag }}
+        run: |
+          (cd fork-artifact && sha256sum -c SHA256SUMS && cat BUILDINFO)
+          PYTHONPATH=.github/scripts python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from exdesktop_fork_release import inspect_artifact
+          inspect_artifact(Path("fork-artifact"), os.environ["TAG_INPUT"], os.environ["BUILD_SOURCE"])
+          PY
+
       - name: Upload verified fork build
+        if: ${{ !inputs.test_only }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: exdesktop-fork-release

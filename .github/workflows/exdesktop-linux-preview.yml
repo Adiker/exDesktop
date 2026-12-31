@@ -1,0 +1,24 @@
+name: Verify the Linux update channel build
+
+# A maintainer can request the long build by applying this label to the
+# integration PR. No scheduled run, inherited secrets or release job.
+on:
+  pull_request:
+    types: [labeled]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: >-
+      github.repository == 'Adiker/exDesktop' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'integration/v7.5.4.1-linux-verified' &&
+      github.event.label.name == 'verify-linux-build'
+    uses: ./.github/workflows/linux-build.yml
+    with:
+      source: 8ecbb498e6e4a537e2f22e0ccb6cc92b371f812d
+      tag: v7.5.4.1
+      test_only: true
